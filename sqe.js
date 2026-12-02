@@ -1,6 +1,6 @@
 /*!
  * SQE — innholdsredigering for Squarespace-kodeblokker
- * v0.2.2 · MIT
+ * v0.3.0 · MIT
  *
  * Lastes inn via Code Injection. Kjører bare i Squarespace-redigeringsverktøyet
  * (nettstedet åpnet i /config-rammen); på den offentlige siden avslutter det umiddelbart.
@@ -9,7 +9,7 @@
 (function () {
   'use strict';
   if (window.__SQE__) return;
-  var VERSION = '0.2.2';
+  var VERSION = '0.3.0';
   window.__SQE__ = { version: VERSION };
 
   var store = (function () { try { return window.localStorage; } catch (e) { return null; } })();
@@ -580,6 +580,7 @@
     '.toggle{position:fixed;left:0;top:50%;transform:translateY(-50%);z-index:2147483000;background:#16324f;color:#fff;border:0;border-radius:0 10px 10px 0;padding:16px 9px;font-weight:600;letter-spacing:.02em;cursor:pointer;writing-mode:vertical-rl;box-shadow:2px 0 12px rgba(22,50,79,.35)}',
     '.panel{position:fixed;top:0;left:0;bottom:0;z-index:2147483000;width:min(380px,100vw);background:#fff;border-right:1px solid #d6dbe1;display:flex;flex-direction:column;box-shadow:4px 0 24px rgba(20,30,40,.12)}',
     '.panel.right{left:auto;right:0;border-right:0;border-left:1px solid #d6dbe1;box-shadow:-4px 0 24px rgba(20,30,40,.12)}',
+    '.toggle.docked{display:none!important}',
     '.toggle.right{left:auto;right:0;border-radius:10px 0 0 10px;box-shadow:-2px 0 12px rgba(22,50,79,.35)}',
     '[hidden]{display:none!important}',
     '.head{display:flex;align-items:center;gap:4px;padding:12px 12px 12px 16px;border-bottom:1px solid #e6e9ed}',
@@ -629,13 +630,66 @@
     ui.panel.hidden = !state.open;
     ui.toggle.hidden = state.open;
     ui.toggle.setAttribute('aria-expanded', String(state.open));
+    syncTopButton();
     if (state.open) {
       collectPages(); state.mode = state.mode === 'bound' || state.mode === 'closed-dirty' ? state.mode : null;
       tick(); state.timer = setInterval(tick, 1000);
       ui.panel.querySelector('.icon[data-close]').focus();
     } else {
-      clearInterval(state.timer); ui.toggle.focus();
+      clearInterval(state.timer);
+      if (topBtn && topBtn.isConnected) topBtn.focus(); else ui.toggle.focus();
     }
+  }
+
+  // ---------- Knapp i Squarespace-verktøylinjen ----------
+  // «Edit custom code» settes inn ved siden av den svarte Edit-knappen (eller Save/Exit i redigeringsmodus).
+  // Fungerer når redigeringsverktøyet og nettstedet har samme domene; ellers brukes fanen på venstre kant.
+  var topHost = null, topBtn = null;
+  var TOP_CSS = [
+    ':host{all:initial;display:inline-flex;align-items:center;margin-left:8px;flex:none}',
+    'button{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;height:36px;padding:0 13px;border:1px solid #0e0e0e;border-radius:3px;background:#0e0e0e;color:#fff;font:500 12px/12px Clarkson,"Proxima Nova","Open Sans","Helvetica Neue",Helvetica,Arial,sans-serif;letter-spacing:.5px;white-space:nowrap;cursor:pointer}',
+    'button:hover{background:#2b2b2b;border-color:#2b2b2b}',
+    'button[aria-expanded=true]{background:#fff;color:#0e0e0e;border-color:#0e0e0e}',
+    'button:focus-visible{outline:2px solid #2f6fb0;outline-offset:2px}'
+  ].join('');
+  function topDoc() { try { return window.top !== window.self && window.top.document; } catch (e) { return null; } }
+  function syncTopButton() { if (topBtn) topBtn.setAttribute('aria-expanded', String(!!state.open)); }
+  function placeTopButton() {
+    var d = topDoc();
+    if (!d) return false;
+    if (!host || !host.isConnected) { if (topHost) topHost.remove(); return false; }
+    var anchor = d.querySelector('[data-test="frameToolbarEdit"]') || d.querySelector('[data-test="frameToolbarCancel"]');
+    if (!anchor || !anchor.getClientRects().length) { if (topHost) topHost.remove(); return false; }
+    // Fjern en knapp fra en eldre innlasting av siderammen
+    var old = d.getElementById('sqe-top-host');
+    if (old && old !== topHost) old.remove();
+    if (!topHost) {
+      topHost = d.createElement('span');
+      topHost.id = 'sqe-top-host';
+      var sr = topHost.attachShadow({ mode: 'open' });
+      var st = d.createElement('style'); st.textContent = TOP_CSS; sr.appendChild(st);
+      topBtn = d.createElement('button');
+      topBtn.type = 'button';
+      topBtn.textContent = 'Edit custom code';
+      topBtn.setAttribute('aria-expanded', 'false');
+      topBtn.addEventListener('click', function () { togglePanel(); });
+      sr.appendChild(topBtn);
+    }
+    if (topHost.previousSibling !== anchor || !topHost.isConnected) anchor.insertAdjacentElement('afterend', topHost);
+    syncTopButton();
+    return true;
+  }
+  function watchToolbar() {
+    function run() {
+      var docked = placeTopButton();
+      ui.toggle.classList.toggle('docked', docked);
+    }
+    run();
+    var iv = setInterval(function () {
+      if (!host || !host.isConnected) { clearInterval(iv); if (topHost) topHost.remove(); return; }
+      run();
+    }, 800);
+    window.addEventListener('pagehide', function () { if (topHost) topHost.remove(); });
   }
   function toggleSide() {
     var right = !ui.panel.classList.contains('right');
@@ -674,9 +728,17 @@
     if (sget('sqe-side') === 'right') { ui.panel.classList.add('right'); ui.toggle.classList.add('right'); }
     ui.panel.addEventListener('keydown', function (e) { if (e.key === 'Escape') togglePanel(); });
     // Snarvei: Alt + Shift + I åpner og lukker panelet (i sideramme og i redigeringsverktøyet)
-    function onKey(e) { if (e.altKey && e.shiftKey && (e.code === 'KeyI' || /^i$/i.test(e.key))) { e.preventDefault(); togglePanel(); } }
+    var td = topDoc();
+    function onKey(e) {
+      if (!host.isConnected) { if (td) td.removeEventListener('keydown', onKey, true); return; }
+      if (e.altKey && e.shiftKey && (e.code === 'KeyI' || /^i$/i.test(e.key))) { e.preventDefault(); togglePanel(); }
+    }
     document.addEventListener('keydown', onKey, true);
-    try { if (window.top !== window.self && window.top.document) window.top.document.addEventListener('keydown', onKey, true); } catch (e) {}
+    if (td) {
+      td.addEventListener('keydown', onKey, true);
+      window.addEventListener('pagehide', function () { td.removeEventListener('keydown', onKey, true); });
+    }
+    watchToolbar();
     log('lastet', VERSION);
   }
 
