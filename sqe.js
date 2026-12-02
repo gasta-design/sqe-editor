@@ -1,6 +1,6 @@
 /*!
  * SQE — innholdsredigering for Squarespace-kodeblokker
- * v0.3.0 · MIT
+ * v0.3.1 · MIT
  *
  * Lastes inn via Code Injection. Kjører bare i Squarespace-redigeringsverktøyet
  * (nettstedet åpnet i /config-rammen); på den offentlige siden avslutter det umiddelbart.
@@ -9,7 +9,7 @@
 (function () {
   'use strict';
   if (window.__SQE__) return;
-  var VERSION = '0.3.0';
+  var VERSION = '0.3.1';
   window.__SQE__ = { version: VERSION };
 
   var store = (function () { try { return window.localStorage; } catch (e) { return null; } })();
@@ -646,7 +646,7 @@
   // Fungerer når redigeringsverktøyet og nettstedet har samme domene; ellers brukes fanen på venstre kant.
   var topHost = null, topBtn = null;
   var TOP_CSS = [
-    ':host{all:initial;display:inline-flex;align-items:center;margin-left:8px;flex:none}',
+    ':host{all:initial;visibility:inherit;display:inline-flex;align-items:center;margin-left:8px;flex:none}',
     'button{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;height:36px;padding:0 13px;border:1px solid #0e0e0e;border-radius:3px;background:#0e0e0e;color:#fff;font:500 12px/12px Clarkson,"Proxima Nova","Open Sans","Helvetica Neue",Helvetica,Arial,sans-serif;letter-spacing:.5px;white-space:nowrap;cursor:pointer}',
     'button:hover{background:#2b2b2b;border-color:#2b2b2b}',
     'button[aria-expanded=true]{background:#fff;color:#0e0e0e;border-color:#0e0e0e}',
