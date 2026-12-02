@@ -1,15 +1,15 @@
 /*!
- * SQE — Squarespace Code bloko turinio redaktorius
- * v0.1.0 · MIT
+ * SQE — innholdsredigering for Squarespace-kodeblokker
+ * v0.2.0 · MIT
  *
- * Įkeliamas per Code Injection. Veikia tik Squarespace redaktoriuje
- * (svetainė atidaryta /config rėmelyje), viešame puslapyje iškart baigia darbą.
- * Redaguoja tik elementus, pažymėtus data-sqe-* atributais (žr. KONVENCIJA.md).
+ * Lastes inn via Code Injection. Kjører bare i Squarespace-redigeringsverktøyet
+ * (nettstedet åpnet i /config-rammen); på den offentlige siden avslutter det umiddelbart.
+ * Redigerer bare elementer merket med data-sqe-*-attributter (se KONVENSJON.md).
  */
 (function () {
   'use strict';
   if (window.__SQE__) return;
-  var VERSION = '0.1.0';
+  var VERSION = '0.2.0';
   window.__SQE__ = { version: VERSION };
 
   var store = (function () { try { return window.localStorage; } catch (e) { return null; } })();
@@ -18,7 +18,7 @@
   var DEBUG = sget('sqe-debug') === '1';
   function log() { if (DEBUG && window.console) console.log.apply(console, ['[SQE]'].concat([].slice.call(arguments))); }
 
-  // ---------- Kada įsijungti ----------
+  // ---------- Når verktøyet aktiveres ----------
   function isEditorContext() {
     if (window.SQE_FORCE) return true;
     try { if (/[?&]sqe(=|&|$)/.test(location.search)) return true; } catch (e) {}
@@ -28,7 +28,7 @@
   }
   if (!isEditorContext()) return;
 
-  // ---------- Konvencija ----------
+  // ---------- Konvensjon ----------
   var A = {
     block: 'data-sqe-block', title: 'data-sqe-title', colors: 'data-sqe-colors',
     text: 'data-sqe-text', html: 'data-sqe-html', link: 'data-sqe-link', linkText: 'data-sqe-link-text',
@@ -40,7 +40,7 @@
   function cssEsc(s) { return window.CSS && CSS.escape ? CSS.escape(s) : String(s).replace(/["\\]/g, '\\$&'); }
   function arr(x) { return [].slice.call(x || []); }
 
-  // ---------- Kodo redaktoriaus paieška ----------
+  // ---------- Finne koderedigereren ----------
   function sameOriginDocs() {
     var out = [], seen = [];
     function add(w) {
@@ -49,7 +49,7 @@
         if (!d || seen.indexOf(d) !== -1) return;
         seen.push(d); out.push({ win: w, doc: d });
         for (var i = 0; i < w.frames.length; i++) add(w.frames[i]);
-      } catch (e) { /* kitas domenas */ }
+      } catch (e) { /* annet domene */ }
     }
     add(window.top); add(window);
     return out;
@@ -97,17 +97,17 @@
       });
     });
     var hits = found.filter(function (e) { try { return e.get().indexOf(A.block) !== -1; } catch (x) { return false; } });
-    log('redaktoriai:', found.map(function (e) { return e.kind; }), 'su data-sqe-block:', hits.length);
+    log('redigerere:', found.map(function (e) { return e.kind; }), 'med data-sqe-block:', hits.length);
     return hits;
   }
 
-  // ---------- Šaltinio modelis ----------
+  // ---------- Kildemodell ----------
   function parseSource(html) { var t = document.createElement('template'); t.innerHTML = html; return t; }
   function serialize(t) { return t.innerHTML; }
 
   function srcBlocks() { return arr(state.tpl.content.querySelectorAll('[' + A.block + ']')); }
   function renderedRoot(id) { return document.querySelector('[' + A.block + '="' + cssEsc(id) + '"]'); }
-  // Puslapyje rodomas atitikmuo randamas kaskart iš naujo, nes Squarespace bloką perpiešia.
+  // Motparten på siden slås opp på nytt hver gang, fordi Squarespace tegner blokken på nytt.
   function renderedField(id, idx, srcCount) {
     var r = renderedRoot(id); if (!r) return null;
     var list = r.querySelectorAll(FIELD_SEL);
@@ -121,7 +121,7 @@
     });
   }
 
-  // ---------- Tekstas ----------
+  // ---------- Tekst ----------
   function readText(el) {
     var out = '';
     el.childNodes.forEach(function (n) { out += n.nodeName === 'BR' ? '\n' : n.textContent.replace(/\s+/g, ' '); });
@@ -146,7 +146,7 @@
     return t.innerHTML;
   }
 
-  // ---------- Spalvos ----------
+  // ---------- Farger ----------
   function parseColors(s) {
     if (!s) return [];
     return s.split(';').map(function (p) {
@@ -167,7 +167,7 @@
   }
   function validColor(v) { return !!(window.CSS && CSS.supports && CSS.supports('color', v)); }
 
-  // ---------- Būsena ----------
+  // ---------- Tilstand ----------
   var state = {
     editor: null, tpl: null, base: null, dirty: false,
     history: [], future: [], lastKey: null, lastTime: 0, open: false, mode: null, timer: null
@@ -190,12 +190,12 @@
   function undo() {
     var prev = state.history.pop(); if (!prev) return;
     state.future.push({ html: serialize(state.tpl), label: prev.label });
-    restore(prev.html); setStatus('Atšaukta: ' + prev.label);
+    restore(prev.html); setStatus('Angret: ' + prev.label);
   }
   function redo() {
     var next = state.future.pop(); if (!next) return;
     state.history.push({ html: serialize(state.tpl), label: next.label });
-    restore(next.html); setStatus('Grąžinta: ' + next.label);
+    restore(next.html); setStatus('Gjentatt: ' + next.label);
   }
   function setDirty(d) {
     state.dirty = d;
@@ -203,10 +203,10 @@
     ui.redo.disabled = !state.future.length;
     ui.apply.disabled = !(d && state.editor);
     ui.copy.disabled = !state.tpl;
-    if (d && state.editor) setStatus('Yra pakeitimų, dar neperkeltų į kodo bloką.');
+    if (d && state.editor) setStatus('Det finnes endringer som ikke er overført til kodeblokken ennå.');
   }
 
-  // ---------- UI pagalbininkai ----------
+  // ---------- UI-hjelpere ----------
   var host, root, ui = {};
   function h(tag, attrs, children) {
     var el = document.createElement(tag);
@@ -240,7 +240,7 @@
     hlTimer = setTimeout(function () { el.style.outline = prev; el.style.outlineOffset = prevOff; }, 1400);
   }
 
-  // ---------- Laukai ----------
+  // ---------- Felter ----------
   function makeCtx(srcRoot) {
     var id = srcRoot.getAttribute(A.block);
     var fields = arr(srcRoot.querySelectorAll(FIELD_SEL));
@@ -252,7 +252,7 @@
   }
 
   function textField(el, ctx) {
-    var label = el.getAttribute(A.text) || 'Tekstas';
+    var label = el.getAttribute(A.text) || 'Tekst';
     var isHtml = el.hasAttribute(A.html);
     var val = isHtml ? el.innerHTML.trim() : readText(el);
     var multi = isHtml || /\n/.test(val) || val.length > 50;
@@ -266,11 +266,11 @@
         else { writeText(el, input.value); if (r) writeText(r, input.value); }
       });
     });
-    return fieldWrap(label, input, isHtml ? 'Galima naudoti paprastą formatavimą: <strong>, <em>, <br>.' : null);
+    return fieldWrap(label, input, isHtml ? 'Du kan bruke enkel formatering: <strong>, <em>, <br>.' : null);
   }
 
   function linkField(el, ctx) {
-    var label = el.getAttribute(A.link) || 'Nuoroda';
+    var label = el.getAttribute(A.link) || 'Lenke';
     var tEl = el.querySelector('[' + A.linkText + ']') || el;
     var textEditable = tEl !== el || !el.querySelector('*:not(br)');
     var group = h('fieldset', { class: 'group' }, [h('legend', { text: label })]);
@@ -279,30 +279,30 @@
       var t = h('input', { type: 'text' }); t.value = readText(tEl);
       t.addEventListener('focus', function () { highlight(ctx.r(el)); });
       t.addEventListener('input', function () {
-        change(ctx.key(el, 't'), label + ': tekstas', function () {
+        change(ctx.key(el, 't'), label + ': tekst', function () {
           writeText(tEl, t.value);
           var r = ctx.r(el); if (r) writeText(r.querySelector('[' + A.linkText + ']') || r, t.value);
         });
       });
-      group.appendChild(fieldWrap('Tekstas', t));
+      group.appendChild(fieldWrap('Tekst', t));
     }
 
-    var href = h('input', { type: 'text', list: 'sqe-pages', spellcheck: 'false', placeholder: '/puslapis arba https://…' });
+    var href = h('input', { type: 'text', list: 'sqe-pages', spellcheck: 'false', placeholder: '/side eller https://…' });
     href.value = el.getAttribute('href') || '';
     href.addEventListener('focus', function () { highlight(ctx.r(el)); });
     href.addEventListener('change', function () {
       var v = href.value.trim();
-      if (/^\s*javascript:/i.test(v)) { href.setAttribute('aria-invalid', 'true'); setStatus('Tokia nuoroda neleidžiama.', 'err'); return; }
+      if (/^\s*javascript:/i.test(v)) { href.setAttribute('aria-invalid', 'true'); setStatus('Denne typen lenke er ikke tillatt.', 'err'); return; }
       href.removeAttribute('aria-invalid');
-      change(ctx.key(el, 'h'), label + ': adresas', function () {
+      change(ctx.key(el, 'h'), label + ': adresse', function () {
         el.setAttribute('href', v); var r = ctx.r(el); if (r) r.setAttribute('href', v);
       });
     });
-    group.appendChild(fieldWrap('Adresas', href));
+    group.appendChild(fieldWrap('Adresse', href));
 
     var nt = h('input', { type: 'checkbox' }); nt.checked = el.getAttribute('target') === '_blank';
     nt.addEventListener('change', function () {
-      change(ctx.key(el, 'n'), label + ': naujas skirtukas', function () {
+      change(ctx.key(el, 'n'), label + ': ny fane', function () {
         [el, ctx.r(el)].forEach(function (a) {
           if (!a) return;
           if (nt.checked) { a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener'); }
@@ -310,12 +310,12 @@
         });
       });
     });
-    group.appendChild(h('label', { class: 'check' }, [nt, 'Atidaryti naujame skirtuke']));
+    group.appendChild(h('label', { class: 'check' }, [nt, 'Åpne i ny fane']));
     return group;
   }
 
   function imageField(el, ctx) {
-    var label = el.getAttribute(A.image) || 'Paveikslėlis';
+    var label = el.getAttribute(A.image) || 'Bilde';
     var group = h('fieldset', { class: 'group' }, [h('legend', { text: label })]);
     var thumb = h('img', { class: 'thumb', alt: '', src: el.getAttribute('src') || '' });
     group.appendChild(thumb);
@@ -324,7 +324,7 @@
     src.addEventListener('focus', function () { highlight(ctx.r(el)); });
     src.addEventListener('change', function () {
       var v = src.value.trim();
-      change(ctx.key(el, 's'), label + ': adresas', function () {
+      change(ctx.key(el, 's'), label + ': adresse', function () {
         [el, ctx.r(el)].forEach(function (img) {
           if (!img) return;
           img.setAttribute('src', v); img.removeAttribute('srcset'); img.removeAttribute('sizes');
@@ -332,25 +332,25 @@
         thumb.src = v;
       });
     });
-    group.appendChild(fieldWrap('Paveikslėlio adresas', src, 'Įkelkite nuotrauką į Squarespace ir įklijuokite jos adresą.'));
+    group.appendChild(fieldWrap('Bildeadresse', src, 'Last opp bildet til Squarespace og lim inn adressen her.'));
     var alt = h('input', { type: 'text' }); alt.value = el.getAttribute('alt') || '';
     alt.addEventListener('input', function () {
-      change(ctx.key(el, 'a'), label + ': aprašymas', function () {
+      change(ctx.key(el, 'a'), label + ': beskrivelse', function () {
         el.setAttribute('alt', alt.value); var r = ctx.r(el); if (r) r.setAttribute('alt', alt.value);
       });
     });
-    group.appendChild(fieldWrap('Aprašymas (alt)', alt));
+    group.appendChild(fieldWrap('Beskrivelse (alt)', alt));
     return group;
   }
 
   function colorField(srcRoot, c) {
     var id = srcRoot.getAttribute(A.block);
     var val = srcRoot.style.getPropertyValue(c.v).trim();
-    var text = h('input', { type: 'text', spellcheck: 'false', 'aria-label': c.l + ' (reikšmė)' }); text.value = val;
+    var text = h('input', { type: 'text', spellcheck: 'false', 'aria-label': c.l + ' (verdi)' }); text.value = val;
     var pick = h('input', { type: 'color', 'aria-label': c.l });
     var hx = toHex(val); if (hx) pick.value = hx;
     function apply(v) {
-      change(id + ':' + c.v, 'Spalva: ' + c.l, function () {
+      change(id + ':' + c.v, 'Farge: ' + c.l, function () {
         srcRoot.style.setProperty(c.v, v);
         var r = renderedRoot(id); if (r) r.style.setProperty(c.v, v);
       });
@@ -359,15 +359,15 @@
     pick.addEventListener('input', function () { text.value = pick.value; text.removeAttribute('aria-invalid'); apply(pick.value); });
     text.addEventListener('change', function () {
       var v = text.value.trim();
-      if (!validColor(v)) { text.setAttribute('aria-invalid', 'true'); setStatus('„' + v + '“ nėra spalva. Pvz.: #1f6f5c', 'err'); return; }
+      if (!validColor(v)) { text.setAttribute('aria-invalid', 'true'); setStatus('«' + v + '» er ikke en farge. F.eks.: #1f6f5c', 'err'); return; }
       text.removeAttribute('aria-invalid');
       var x = toHex(v); if (x) pick.value = x;
       apply(v);
     });
-    return fieldWrap(c.l, h('div', { class: 'color' }, [pick, text]), val ? null : 'Kintamasis nenustatytas bloko style atribute.');
+    return fieldWrap(c.l, h('div', { class: 'color' }, [pick, text]), val ? null : 'Variabelen er ikke satt i blokkens style-attributt.');
   }
 
-  // ---------- Pasikartojantys elementai ----------
+  // ---------- Gjentatte elementer ----------
   function listOp(label, fn) {
     change('list:' + Math.random(), label, fn);
     syncRendered(); render();
@@ -375,28 +375,28 @@
   function itemTitle(item, n) {
     var f = item.querySelector('[' + A.text + ']');
     var t = f ? readText(f).split('\n')[0] : '';
-    return n + '. ' + (t.length > 40 ? t.slice(0, 40) + '…' : t || 'Elementas');
+    return n + '. ' + (t.length > 40 ? t.slice(0, 40) + '…' : t || 'Element');
   }
   function buildList(listEl, ctx) {
-    var label = listEl.getAttribute(A.list) || 'Sąrašas';
+    var label = listEl.getAttribute(A.list) || 'Liste';
     var box = h('div', { class: 'list' }, [h('h3', { text: label })]);
     var items = function () { return arr(listEl.children).filter(function (c) { return c.hasAttribute(A.item); }); };
     var all = items();
     all.forEach(function (item, i) {
       var head = h('div', { class: 'item-head' }, [
         h('strong', { text: itemTitle(item, i + 1) }),
-        h('button', { type: 'button', class: 'mini', 'aria-label': 'Perkelti aukštyn', disabled: i === 0, onclick: function () {
-          listOp(label + ': perkelta', function () { item.previousElementSibling && listEl.insertBefore(item, item.previousElementSibling); });
+        h('button', { type: 'button', class: 'mini', 'aria-label': 'Flytt opp', disabled: i === 0, onclick: function () {
+          listOp(label + ': flyttet', function () { item.previousElementSibling && listEl.insertBefore(item, item.previousElementSibling); });
         } }, ['↑']),
-        h('button', { type: 'button', class: 'mini', 'aria-label': 'Perkelti žemyn', disabled: i === all.length - 1, onclick: function () {
-          listOp(label + ': perkelta', function () { var nx = item.nextElementSibling; if (nx) listEl.insertBefore(nx, item); });
+        h('button', { type: 'button', class: 'mini', 'aria-label': 'Flytt ned', disabled: i === all.length - 1, onclick: function () {
+          listOp(label + ': flyttet', function () { var nx = item.nextElementSibling; if (nx) listEl.insertBefore(nx, item); });
         } }, ['↓']),
         h('button', { type: 'button', class: 'mini', onclick: function () {
-          listOp(label + ': dubliuota', function () { item.after(item.cloneNode(true)); });
-        } }, ['Dubliuoti']),
+          listOp(label + ': duplisert', function () { item.after(item.cloneNode(true)); });
+        } }, ['Dupliser']),
         h('button', { type: 'button', class: 'mini danger', disabled: all.length <= 1, onclick: function () {
-          listOp(label + ': pašalinta', function () { item.remove(); });
-        } }, ['Pašalinti'])
+          listOp(label + ': fjernet', function () { item.remove(); });
+        } }, ['Fjern'])
       ]);
       var body = h('div', { class: 'item' }, [head]);
       walk(item, body, ctx);
@@ -404,8 +404,8 @@
     });
     box.appendChild(h('button', { type: 'button', class: 'ghost add', onclick: function () {
       var last = items().pop(); if (!last) return;
-      listOp(label + ': pridėta', function () { last.after(last.cloneNode(true)); });
-    } }, ['Pridėti elementą']));
+      listOp(label + ': lagt til', function () { last.after(last.cloneNode(true)); });
+    } }, ['Legg til element']));
     return box;
   }
 
@@ -419,17 +419,17 @@
     });
   }
 
-  // ---------- Atvaizdavimas ----------
+  // ---------- Visning ----------
   function buildBlock(srcRoot) {
     var ctx = makeCtx(srcRoot);
     var rRoot = renderedRoot(ctx.id);
     var sec = h('section', { class: 'block' }, [h('h2', { text: srcRoot.getAttribute(A.title) || ctx.id })]);
     if (!rRoot || rRoot.querySelectorAll(FIELD_SEL).length !== ctx.fields.length) {
-      sec.appendChild(h('p', { class: 'note', text: 'Gyva peržiūra šiam blokui neveikia. Pakeitimai pasimatys perkėlus juos į kodo bloką.' }));
+      sec.appendChild(h('p', { class: 'note', text: 'Direkte forhåndsvisning fungerer ikke for denne blokken. Endringene vises når de er overført til kodeblokken.' }));
     }
     var colors = parseColors(srcRoot.getAttribute(A.colors));
     if (colors.length) {
-      var cg = h('fieldset', { class: 'group' }, [h('legend', { text: 'Spalvos' })]);
+      var cg = h('fieldset', { class: 'group' }, [h('legend', { text: 'Farger' })]);
       colors.forEach(function (c) { cg.appendChild(colorField(srcRoot, c)); });
       sec.appendChild(cg);
     }
@@ -442,7 +442,7 @@
     ui.body.textContent = '';
     var blocks = srcBlocks();
     if (!blocks.length) {
-      ui.body.appendChild(h('div', { class: 'empty' }, [h('p', { text: 'Šiame kodo bloke nėra elementų su data-sqe-block atributu.' })]));
+      ui.body.appendChild(h('div', { class: 'empty' }, [h('p', { text: 'Denne kodeblokken har ingen elementer med data-sqe-block-attributtet.' })]));
       return;
     }
     blocks.forEach(function (b) { ui.body.appendChild(buildBlock(b)); });
@@ -453,10 +453,10 @@
     ui.body.textContent = '';
     var onPage = arr(document.querySelectorAll('[' + A.block + ']'));
     var box = h('div', { class: 'empty' }, [
-      h('p', { text: 'Atidarykite Code bloko redagavimą (Edit), ir čia atsiras jo laukai.' })
+      h('p', { text: 'Åpne redigering av kodeblokken (Edit), så vises feltene her.' })
     ]);
     if (onPage.length) {
-      box.appendChild(h('p', { class: 'note', text: 'Redaguojami blokai šiame puslapyje:' }));
+      box.appendChild(h('p', { class: 'note', text: 'Redigerbare blokker på denne siden:' }));
       var ul = h('ul', { class: 'blocks' });
       onPage.forEach(function (b) {
         ul.appendChild(h('li', null, [h('button', { type: 'button', class: 'link', onclick: function () { highlight(b); } },
@@ -464,7 +464,7 @@
       });
       box.appendChild(ul);
     } else {
-      box.appendChild(h('p', { class: 'note', text: 'Šiame puslapyje redaguojamų blokų nerasta.' }));
+      box.appendChild(h('p', { class: 'note', text: 'Fant ingen redigerbare blokker på denne siden.' }));
     }
     ui.body.appendChild(box);
   }
@@ -480,25 +480,25 @@
     });
   }
 
-  // ---------- Susiejimas su kodo redaktoriumi ----------
+  // ---------- Kobling til koderedigereren ----------
   function bind(ed) {
     var src = ed.get();
     if (state.dirty && state.tpl && src === state.base) {
       state.editor = ed; state.mode = 'bound';
-      setStatus('Kodo redaktorius vėl atidarytas. Neperkelti pakeitimai išsaugoti.');
+      setStatus('Koderedigereren er åpnet igjen. Endringer som ikke var overført, er beholdt.');
       setDirty(true); return;
     }
     state.editor = ed; state.mode = 'bound';
     state.tpl = parseSource(src); state.base = src;
     state.history = []; state.future = []; state.lastKey = null;
     render(); setDirty(false);
-    setStatus('Prijungta prie kodo bloko (' + ed.kind + ').', 'ok');
+    setStatus('Koblet til kodeblokken (' + ed.kind + ').', 'ok');
   }
   function unbind() {
     state.editor = null;
     if (state.dirty) {
       state.mode = 'closed-dirty';
-      setStatus('Kodo redaktorius uždarytas, o pakeitimai neperkelti. Atidarykite bloką iš naujo arba nukopijuokite HTML.', 'err');
+      setStatus('Koderedigereren er lukket, og endringene er ikke overført. Åpne blokken på nytt eller kopier HTML.', 'err');
       setDirty(true);
     } else {
       state.tpl = null; state.mode = null;
@@ -509,7 +509,7 @@
     if (!state.editor) {
       var eds = findCodeEditors();
       if (eds.length) bind(eds[0]);
-      else if (state.mode === null) { state.mode = 'empty'; renderEmpty(); setStatus('Laukiama atidaryto kodo bloko.'); setDirty(false); }
+      else if (state.mode === null) { state.mode = 'empty'; renderEmpty(); setStatus('Venter på en åpen kodeblokk.'); setDirty(false); }
     }
   }
 
@@ -518,46 +518,46 @@
     var html = serialize(state.tpl);
     try {
       var current = state.editor.get();
-      if (current !== state.base && !window.confirm('Kodas bloke pasikeitė po to, kai jį atidarėte. Perrašyti jį šiais pakeitimais?')) return;
+      if (current !== state.base && !window.confirm('Koden i blokken er endret etter at du åpnet den. Vil du overskrive den med disse endringene?')) return;
       state.editor.set(html);
-      if (state.editor.get() !== html) throw new Error('redaktorius nepriėmė reikšmės');
+      if (state.editor.get() !== html) throw new Error('redigereren godtok ikke verdien');
       state.base = html; setDirty(false);
-      setStatus('Perkelta. Dabar išsaugokite Squarespace bloką ir puslapį.', 'ok');
+      setStatus('Overført. Lagre nå blokken og siden i Squarespace.', 'ok');
       setTimeout(render, 400);
     } catch (e) {
-      setStatus('Nepavyko įrašyti į kodo bloką (' + e.message + '). Naudokite „Kopijuoti HTML“.', 'err');
+      setStatus('Kunne ikke skrive til kodeblokken (' + e.message + '). Bruk «Kopier HTML».', 'err');
     }
   }
   function copyText(text, okMsg) {
     function fallback() {
       var ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
       document.body.appendChild(ta); ta.select();
-      try { document.execCommand('copy'); setStatus(okMsg, 'ok'); } catch (e) { setStatus('Nukopijuoti nepavyko.', 'err'); }
+      try { document.execCommand('copy'); setStatus(okMsg, 'ok'); } catch (e) { setStatus('Kopiering mislyktes.', 'err'); }
       ta.remove();
     }
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function () { setStatus(okMsg, 'ok'); }, fallback);
     else fallback();
   }
-  function copyHtml() { if (state.tpl) copyText(serialize(state.tpl), 'HTML nukopijuotas. Įklijuokite jį į Code bloką vietoje seno kodo.'); }
+  function copyHtml() { if (state.tpl) copyText(serialize(state.tpl), 'HTML er kopiert. Lim det inn i kodeblokken i stedet for den gamle koden.'); }
   function diagnostics() {
-    var lines = ['SQE ' + VERSION, 'URL: ' + location.href, 'Rėmelyje: ' + (window.top !== window.self)];
+    var lines = ['SQE ' + VERSION, 'URL: ' + location.href, 'I ramme: ' + (window.top !== window.self)];
     sameOriginDocs().forEach(function (ctx, i) {
       var d = ctx.doc;
-      lines.push('--- dokumentas ' + i + ': ' + (d.location ? d.location.pathname : '?'));
+      lines.push('--- dokument ' + i + ': ' + (d.location ? d.location.pathname : '?'));
       ['.CodeMirror', '.cm-editor', '.ace_editor', '.monaco-editor', 'textarea', '[contenteditable="true"]', '.sqs-block-code', '[' + A.block + ']'].forEach(function (s) {
         var n = d.querySelectorAll(s);
-        if (n.length) lines.push(s + ': ' + n.length + ' (matomi: ' + arr(n).filter(visible).length + ')');
+        if (n.length) lines.push(s + ': ' + n.length + ' (synlige: ' + arr(n).filter(visible).length + ')');
       });
       arr(d.querySelectorAll('textarea,[contenteditable="true"]')).filter(visible).forEach(function (el) {
         var p = el.parentElement;
-        lines.push('  ' + el.tagName + ' .' + String(el.className || '').slice(0, 80) + ' | tėvas: ' + (p ? p.tagName + ' .' + String(p.className || '').slice(0, 80) : '-'));
+        lines.push('  ' + el.tagName + ' .' + String(el.className || '').slice(0, 80) + ' | forelder: ' + (p ? p.tagName + ' .' + String(p.className || '').slice(0, 80) : '-'));
       });
     });
-    lines.push('Rasti kodo redaktoriai su data-sqe-block: ' + (findCodeEditors().map(function (e) { return e.kind; }).join(', ') || 'nėra'));
-    copyText(lines.join('\n'), 'Diagnostika nukopijuota. Atsiųskite ją kūrėjui.');
+    lines.push('Koderedigerere med data-sqe-block: ' + (findCodeEditors().map(function (e) { return e.kind; }).join(', ') || 'ingen'));
+    copyText(lines.join('\n'), 'Diagnostikk er kopiert. Send den til utvikleren.');
   }
 
-  // ---------- Panelė ----------
+  // ---------- Panel ----------
   var CSS_TEXT = [
     ':host{all:initial}',
     '*{box-sizing:border-box}',
@@ -636,29 +636,29 @@
     root.appendChild(h('style', { text: CSS_TEXT }));
     root.appendChild(h('datalist', { id: 'sqe-pages' }));
 
-    ui.toggle = h('button', { type: 'button', class: 'toggle', 'aria-expanded': 'false', onclick: togglePanel }, ['Turinys']);
+    ui.toggle = h('button', { type: 'button', class: 'toggle', 'aria-expanded': 'false', onclick: togglePanel }, ['Innhold']);
     ui.status = h('p', { class: 'status', role: 'status' });
-    ui.undo = h('button', { type: 'button', class: 'ghost', onclick: undo, disabled: true }, ['Atšaukti']);
-    ui.redo = h('button', { type: 'button', class: 'ghost', onclick: redo, disabled: true }, ['Grąžinti']);
-    ui.copy = h('button', { type: 'button', class: 'ghost', onclick: copyHtml, disabled: true }, ['Kopijuoti HTML']);
-    ui.apply = h('button', { type: 'button', class: 'primary', onclick: applyToEditor, disabled: true }, ['Perkelti į kodo bloką']);
+    ui.undo = h('button', { type: 'button', class: 'ghost', onclick: undo, disabled: true }, ['Angre']);
+    ui.redo = h('button', { type: 'button', class: 'ghost', onclick: redo, disabled: true }, ['Gjør om']);
+    ui.copy = h('button', { type: 'button', class: 'ghost', onclick: copyHtml, disabled: true }, ['Kopier HTML']);
+    ui.apply = h('button', { type: 'button', class: 'primary', onclick: applyToEditor, disabled: true }, ['Overfør til kodeblokken']);
     ui.body = h('div', { class: 'body' });
-    ui.panel = h('aside', { class: 'panel', hidden: true, 'aria-label': 'Turinio redaktorius' }, [
+    ui.panel = h('aside', { class: 'panel', hidden: true, 'aria-label': 'Innholdsredigering' }, [
       h('div', { class: 'head' }, [
-        h('strong', null, ['Turinio redaktorius', h('span', { class: 'ver', text: 'v' + VERSION })]),
-        h('button', { type: 'button', class: 'icon', 'aria-label': 'Perkelti panelę į kitą pusę', title: 'Kita pusė', onclick: toggleSide }, ['⇆']),
-        h('button', { type: 'button', class: 'icon', 'data-close': '', 'aria-label': 'Uždaryti', onclick: togglePanel }, ['×'])
+        h('strong', null, ['Innholdsredigering', h('span', { class: 'ver', text: 'v' + VERSION })]),
+        h('button', { type: 'button', class: 'icon', 'aria-label': 'Flytt panelet til den andre siden', title: 'Andre siden', onclick: toggleSide }, ['⇆']),
+        h('button', { type: 'button', class: 'icon', 'data-close': '', 'aria-label': 'Lukk', onclick: togglePanel }, ['×'])
       ]),
       ui.status,
       h('div', { class: 'toolbar' }, [ui.undo, ui.redo, ui.copy]),
       ui.body,
-      h('div', { class: 'foot' }, [ui.apply, h('button', { type: 'button', class: 'link', onclick: diagnostics }, ['Diagnostika'])])
+      h('div', { class: 'foot' }, [ui.apply, h('button', { type: 'button', class: 'link', onclick: diagnostics }, ['Diagnostikk'])])
     ]);
     root.appendChild(ui.panel);
     root.appendChild(ui.toggle);
     if (sget('sqe-side') === 'left') { ui.panel.classList.add('left'); ui.toggle.classList.add('left'); }
     ui.panel.addEventListener('keydown', function (e) { if (e.key === 'Escape') togglePanel(); });
-    log('įkelta', VERSION);
+    log('lastet', VERSION);
   }
 
   if (document.body) mount(); else document.addEventListener('DOMContentLoaded', mount);
