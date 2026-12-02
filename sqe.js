@@ -1,6 +1,6 @@
 /*!
  * SQE — innholdsredigering for Squarespace-kodeblokker
- * v0.2.1 · MIT
+ * v0.2.2 · MIT
  *
  * Lastes inn via Code Injection. Kjører bare i Squarespace-redigeringsverktøyet
  * (nettstedet åpnet i /config-rammen); på den offentlige siden avslutter det umiddelbart.
@@ -9,7 +9,7 @@
 (function () {
   'use strict';
   if (window.__SQE__) return;
-  var VERSION = '0.2.1';
+  var VERSION = '0.2.2';
   window.__SQE__ = { version: VERSION };
 
   var store = (function () { try { return window.localStorage; } catch (e) { return null; } })();
@@ -24,7 +24,22 @@
     try { if (/[?&]sqe(=|&|$)/.test(location.search)) return true; } catch (e) {}
     if (sget('sqe-force') === '1') return true;
     if (window.top === window.self) return false;
-    try { return /^\/config/.test(window.top.location.pathname); } catch (e) { return false; }
+    // Same domain as the editor (site.squarespace.com/config or custom domain/config)
+    try { if (/^\/config/.test(window.top.location.pathname)) return true; } catch (e) {}
+    // Editor opened from another domain (e.g. account.squarespace.com): the site frame is then cross-origin
+    try {
+      var ctx = window.Static && window.Static.SQUARESPACE_CONTEXT;
+      if (ctx && ctx.authenticatedAccount) return true;
+    } catch (e) {}
+    try {
+      var b = document.body || document.documentElement;
+      if (b && /\bsqs-edit-mode\b/.test(b.className)) return true;
+    } catch (e) {}
+    try {
+      var ao = location.ancestorOrigins;
+      if (ao) for (var i = 0; i < ao.length; i++) if (/\.squarespace\.com$/.test(ao[i])) return true;
+    } catch (e) {}
+    return false;
   }
   if (!isEditorContext()) return;
 
@@ -562,10 +577,10 @@
     ':host{all:initial}',
     '*{box-sizing:border-box}',
     '.toggle,.panel{font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#1f2328}',
-    '.toggle{position:fixed;right:16px;bottom:16px;z-index:2147483000;background:#16324f;color:#fff;border:0;border-radius:999px;padding:11px 18px;font-weight:600;cursor:pointer;box-shadow:0 2px 12px rgba(22,50,79,.35)}',
-    '.panel{position:fixed;top:0;right:0;bottom:0;z-index:2147483000;width:min(380px,100vw);background:#fff;border-left:1px solid #d6dbe1;display:flex;flex-direction:column;box-shadow:-4px 0 24px rgba(20,30,40,.12)}',
-    '.panel.left{right:auto;left:0;border-left:0;border-right:1px solid #d6dbe1}',
-    '.left~.toggle,.toggle.left{right:auto;left:16px}',
+    '.toggle{position:fixed;left:0;top:50%;transform:translateY(-50%);z-index:2147483000;background:#16324f;color:#fff;border:0;border-radius:0 10px 10px 0;padding:16px 9px;font-weight:600;letter-spacing:.02em;cursor:pointer;writing-mode:vertical-rl;box-shadow:2px 0 12px rgba(22,50,79,.35)}',
+    '.panel{position:fixed;top:0;left:0;bottom:0;z-index:2147483000;width:min(380px,100vw);background:#fff;border-right:1px solid #d6dbe1;display:flex;flex-direction:column;box-shadow:4px 0 24px rgba(20,30,40,.12)}',
+    '.panel.right{left:auto;right:0;border-right:0;border-left:1px solid #d6dbe1;box-shadow:-4px 0 24px rgba(20,30,40,.12)}',
+    '.toggle.right{left:auto;right:0;border-radius:10px 0 0 10px;box-shadow:-2px 0 12px rgba(22,50,79,.35)}',
     '[hidden]{display:none!important}',
     '.head{display:flex;align-items:center;gap:4px;padding:12px 12px 12px 16px;border-bottom:1px solid #e6e9ed}',
     '.head strong{flex:1;font-size:15px}',
@@ -623,9 +638,9 @@
     }
   }
   function toggleSide() {
-    var left = !ui.panel.classList.contains('left');
-    ui.panel.classList.toggle('left', left); ui.toggle.classList.toggle('left', left);
-    sset('sqe-side', left ? 'left' : 'right');
+    var right = !ui.panel.classList.contains('right');
+    ui.panel.classList.toggle('right', right); ui.toggle.classList.toggle('right', right);
+    sset('sqe-side', right ? 'right' : 'left');
   }
 
   function mount() {
@@ -656,8 +671,12 @@
     ]);
     root.appendChild(ui.panel);
     root.appendChild(ui.toggle);
-    if (sget('sqe-side') === 'left') { ui.panel.classList.add('left'); ui.toggle.classList.add('left'); }
+    if (sget('sqe-side') === 'right') { ui.panel.classList.add('right'); ui.toggle.classList.add('right'); }
     ui.panel.addEventListener('keydown', function (e) { if (e.key === 'Escape') togglePanel(); });
+    // Snarvei: Alt + Shift + I åpner og lukker panelet (i sideramme og i redigeringsverktøyet)
+    function onKey(e) { if (e.altKey && e.shiftKey && (e.code === 'KeyI' || /^i$/i.test(e.key))) { e.preventDefault(); togglePanel(); } }
+    document.addEventListener('keydown', onKey, true);
+    try { if (window.top !== window.self && window.top.document) window.top.document.addEventListener('keydown', onKey, true); } catch (e) {}
     log('lastet', VERSION);
   }
 
