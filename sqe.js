@@ -1,6 +1,6 @@
 /*!
  * SQE — innholdsredigering for Squarespace-kodeblokker
- * v0.2.0 · MIT
+ * v0.2.1 · MIT
  *
  * Lastes inn via Code Injection. Kjører bare i Squarespace-redigeringsverktøyet
  * (nettstedet åpnet i /config-rammen); på den offentlige siden avslutter det umiddelbart.
@@ -9,7 +9,7 @@
 (function () {
   'use strict';
   if (window.__SQE__) return;
-  var VERSION = '0.2.0';
+  var VERSION = '0.2.1';
   window.__SQE__ = { version: VERSION };
 
   var store = (function () { try { return window.localStorage; } catch (e) { return null; } })();
@@ -72,7 +72,7 @@
       });
       arr(d.querySelectorAll('.cm-editor')).forEach(function (el) {
         var c = el.querySelector('.cm-content');
-        var view = c && c.cmView && (c.cmView.view || (c.cmView.rootView && c.cmView.rootView.view));
+        var view = c && ((c.cmTile && c.cmTile.view) || (c.cmView && (c.cmView.view || (c.cmView.rootView && c.cmView.rootView.view))));
         if (view && visible(el)) found.push({
           kind: 'CodeMirror 6', el: el,
           get: function () { return view.state.doc.toString(); },
