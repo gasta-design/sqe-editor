@@ -1,48 +1,42 @@
-# SQE — Squarespace Code bloko turinio redaktorius (v0.1.0)
+# SQE — innholdsredigering for Squarespace-kodeblokker (v0.2.0)
 
-Squarespace redaktoriuje Code blokų tekstus, spalvas, mygtukus, paveikslėlius ir pasikartojančius elementus paverčia paprastais laukais. Viena eilutė Code Injection skiltyje, vienas failas GitHub'e, veikia bet kuriame projekte.
+Gjør tekster, farger, knapper, bilder og gjentatte elementer i Squarespace-kodeblokker om til enkle felt i Squarespace-redigeringsverktøyet. Én linje i Code Injection, én fil på GitHub, fungerer i alle prosjekter.
 
-## Failai
+## Filer
 
-- `sqe.js` – pats įrankis (vienintelis failas, kurį reikia talpinti).
-- `KONVENCIJA.md` – atributų aprašas ir instrukcija Claude projektui.
-- `pavyzdys-blokas.html` – pavyzdinis blokas testavimui.
-- `test/index.html` – vietinis testas be Squarespace (atidarykite naršyklėje).
+- `sqe.js` – selve verktøyet (den eneste filen som må lastes inn).
+- `KONVENSJON.md` – beskrivelse av attributtene og instruksjon til Claude-prosjektet.
+- `eksempel-blokk.html` – eksempelblokk for testing.
+- `test/index.html` – lokal test uten Squarespace (åpnes i nettleseren).
 
-## 1. GitHub ir CDN
+## 1. Installasjon på et nettsted
 
-1. Sukurkite **viešą** repozitoriją, pvz. `sqe-editor`, ir įkelkite šiuos failus.
-2. Sukurkite versijos žymą (Releases → Draft a new release → tag `v0.1.0`).
-3. Failas bus pasiekiamas per jsDelivr:
-   `https://cdn.jsdelivr.net/gh/<GITHUB-VARTOTOJAS>/sqe-editor@v0.1.0/sqe.js`
-
-Visada naudokite konkrečią versijos žymą, ne `@main`: jsDelivr talpina failus spartinančioje atmintyje, todėl `@main` atnaujinimai gali pasiekti svetaines tik po kelių valandų. Išleidę naują versiją, pakeiskite žymą Code Injection eilutėje.
-
-## 2. Įdiegimas svetainėje
-
-Squarespace: **Settings → Developer Tools → Code Injection → Footer** (senesnėse versijose **Settings → Advanced → Code Injection**). Įklijuokite:
+Squarespace: **Settings → Developer Tools → Code Injection → Footer** (i eldre versjoner **Settings → Advanced → Code Injection**). Lim inn:
 
 ```html
-<script src="https://cdn.jsdelivr.net/gh/<GITHUB-VARTOTOJAS>/sqe-editor@v0.1.0/sqe.js" defer></script>
+<script src="https://cdn.jsdelivr.net/gh/gasta-design/sqe-editor@v0.2.0/sqe.js" defer></script>
 ```
 
-Viešame puslapyje skriptas tik patikrina, ar atidarytas redaktorius, ir iškart baigia darbą. Code Injection prieinamas ne visuose Squarespace planuose.
+På den offentlige siden sjekker skriptet bare om redigeringsverktøyet er åpent, og avslutter umiddelbart. Code Injection er ikke tilgjengelig i alle Squarespace-abonnementer.
 
-## 3. Testavimas (demoside.squarespace.com/test-claude)
+## 2. Bruk
 
-1. Puslapyje `test-claude` pridėkite Code bloką ir įklijuokite `pavyzdys-blokas.html` turinį.
-2. Išsaugokite puslapį ir atidarykite jį redagavimo režimu.
-3. Apačioje dešinėje atsiras mygtukas **Turinys**. Atidarykite jį.
-4. Atidarykite Code bloko redagavimą (Edit). Panelėje turi atsirasti laukai.
-5. Pakeiskite antraštę, spalvą, pridėkite DUK punktą, spauskite **Perkelti į kodo bloką**, tada išsaugokite bloką ir puslapį.
+1. Lim inn HTML som følger `KONVENSJON.md` i en kodeblokk, og lagre siden.
+2. Åpne siden i redigeringsmodus. Nede til høyre vises knappen **Innhold**. Åpne den.
+3. Åpne redigering av kodeblokken (Edit). Feltene vises i panelet.
+4. Gjør endringene, trykk **Overfør til kodeblokken**, og lagre deretter blokken og siden.
 
-**Jei laukai neatsiranda** (4 žingsnis): Squarespace kodo redaktoriaus vidinė sandara nėra dokumentuota, todėl pirmame bandyme jos atpažinimą gali reikėti pataisyti. Kai Code blokas atidarytas, panelėje spauskite **Diagnostika** ir atsiųskite nukopijuotą tekstą. Kol pataisysime, veikia atsarginis kelias: **Kopijuoti HTML** ir įklijuoti kodą į bloką rankiniu būdu.
+Hvis feltene ikke vises i trinn 3: Squarespace dokumenterer ikke hvordan koderedigereren er bygget, så gjenkjenningen kan trenge justering. Med kodeblokken åpen trykker du **Diagnostikk** i panelet og sender den kopierte teksten til utvikleren. I mellomtiden fungerer **Kopier HTML** og manuell innliming i blokken.
 
-Papildomam derinimui naršyklės konsolėje: `localStorage.setItem('sqe-debug','1')`.
+For ekstra feilsøking, skriv i nettleserkonsollen: `localStorage.setItem('sqe-debug','1')`.
 
-## Žinomi apribojimai (v0.1.0)
+## 3. Nye versjoner
 
-- Paveikslėliai keičiami įklijuojant adresą; Squarespace Asset Library naršyklės kol kas nėra.
-- Įrašant kodas perserializuojamas: turinys nekinta, bet gali minimaliai pasikeisti formatavimas (pvz., `&` nuorodose virsta `&amp;`).
-- Jei bloko skriptai keičia pažymėtus elementus, gyva peržiūra tam blokui išjungiama (pakeitimai matomi po perkėlimo).
-- Pasiūlymai nuorodų laukui imami iš puslapyje esančių vidinių nuorodų.
+Bruk alltid en bestemt versjonstagg, ikke `@main`: jsDelivr mellomlagrer filer, så endringer på `@main` kan bruke flere timer på å nå nettstedene. Når en ny versjon er publisert (GitHub → Releases), bytt tagg i Code Injection-linjen på hvert nettsted.
+
+## Kjente begrensninger (v0.2.0)
+
+- Bilder byttes ved å lime inn en adresse; det finnes ingen bla-funksjon for Squarespace Asset Library ennå.
+- Ved lagring blir koden serialisert på nytt: innholdet er det samme, men formateringen kan endre seg litt (f.eks. blir `&` i lenker til `&amp;`).
+- Hvis skript i blokken endrer merkede elementer, slås direkte forhåndsvisning av for den blokken (endringene vises etter overføring).
+- Forslag i lenkefeltet hentes fra interne lenker på siden.
