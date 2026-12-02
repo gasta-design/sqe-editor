@@ -1,0 +1,665 @@
+/*!
+ * SQE — Squarespace Code bloko turinio redaktorius
+ * v0.1.0 · MIT
+ *
+ * Įkeliamas per Code Injection. Veikia tik Squarespace redaktoriuje
+ * (svetainė atidaryta /config rėmelyje), viešame puslapyje iškart baigia darbą.
+ * Redaguoja tik elementus, pažymėtus data-sqe-* atributais (žr. KONVENCIJA.md).
+ */
+(function () {
+  'use strict';
+  if (window.__SQE__) return;
+  var VERSION = '0.1.0';
+  window.__SQE__ = { version: VERSION };
+
+  var store = (function () { try { return window.localStorage; } catch (e) { return null; } })();
+  function sget(k) { try { return store && store.getItem(k); } catch (e) { return null; } }
+  function sset(k, v) { try { store && store.setItem(k, v); } catch (e) {} }
+  var DEBUG = sget('sqe-debug') === '1';
+  function log() { if (DEBUG && window.console) console.log.apply(console, ['[SQE]'].concat([].slice.call(arguments))); }
+
+  // ---------- Kada įsijungti ----------
+  function isEditorContext() {
+    if (window.SQE_FORCE) return true;
+    try { if (/[?&]sqe(=|&|$)/.test(location.search)) return true; } catch (e) {}
+    if (sget('sqe-force') === '1') return true;
+    if (window.top === window.self) return false;
+    try { return /^\/config/.test(window.top.location.pathname); } catch (e) { return false; }
+  }
+  if (!isEditorContext()) return;
+
+  // ---------- Konvencija ----------
+  var A = {
+    block: 'data-sqe-block', title: 'data-sqe-title', colors: 'data-sqe-colors',
+    text: 'data-sqe-text', html: 'data-sqe-html', link: 'data-sqe-link', linkText: 'data-sqe-link-text',
+    image: 'data-sqe-image', list: 'data-sqe-list', item: 'data-sqe-item'
+  };
+  var FIELD_SEL = '[' + A.text + '],[' + A.link + '],[' + A.image + ']';
+
+  function visible(el) { return !!(el && el.isConnected && el.getClientRects().length); }
+  function cssEsc(s) { return window.CSS && CSS.escape ? CSS.escape(s) : String(s).replace(/["\\]/g, '\\$&'); }
+  function arr(x) { return [].slice.call(x || []); }
+
+  // ---------- Kodo redaktoriaus paieška ----------
+  function sameOriginDocs() {
+    var out = [], seen = [];
+    function add(w) {
+      try {
+        var d = w.document;
+        if (!d || seen.indexOf(d) !== -1) return;
+        seen.push(d); out.push({ win: w, doc: d });
+        for (var i = 0; i < w.frames.length; i++) add(w.frames[i]);
+      } catch (e) { /* kitas domenas */ }
+    }
+    add(window.top); add(window);
+    return out;
+  }
+
+  function setNativeValue(el, v) {
+    var desc = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value');
+    if (desc && desc.set) desc.set.call(el, v); else el.value = v;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function findCodeEditors() {
+    var found = [];
+    sameOriginDocs().forEach(function (ctx) {
+      var d = ctx.doc, w = ctx.win;
+      arr(d.querySelectorAll('.CodeMirror')).forEach(function (el) {
+        var cm = el.CodeMirror;
+        if (cm && visible(el)) found.push({ kind: 'CodeMirror 5', el: el, get: function () { return cm.getValue(); }, set: function (v) { cm.setValue(v); } });
+      });
+      arr(d.querySelectorAll('.cm-editor')).forEach(function (el) {
+        var c = el.querySelector('.cm-content');
+        var view = c && c.cmView && (c.cmView.view || (c.cmView.rootView && c.cmView.rootView.view));
+        if (view && visible(el)) found.push({
+          kind: 'CodeMirror 6', el: el,
+          get: function () { return view.state.doc.toString(); },
+          set: function (v) { view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: v } }); }
+        });
+      });
+      arr(d.querySelectorAll('.ace_editor')).forEach(function (el) {
+        var ed = el.env && el.env.editor;
+        if (ed && visible(el)) found.push({ kind: 'Ace', el: el, get: function () { return ed.getValue(); }, set: function (v) { ed.setValue(v, -1); } });
+      });
+      try {
+        if (w.monaco && w.monaco.editor && w.monaco.editor.getEditors) {
+          w.monaco.editor.getEditors().forEach(function (ed) {
+            var el = ed.getDomNode();
+            if (el && visible(el)) found.push({ kind: 'Monaco', el: el, get: function () { return ed.getValue(); }, set: function (v) { ed.setValue(v); } });
+          });
+        }
+      } catch (e) {}
+      arr(d.querySelectorAll('textarea')).forEach(function (el) {
+        if (!visible(el) || el.closest('.CodeMirror,.cm-editor,.ace_editor,.monaco-editor')) return;
+        found.push({ kind: 'textarea', el: el, get: function () { return el.value; }, set: function (v) { setNativeValue(el, v); } });
+      });
+    });
+    var hits = found.filter(function (e) { try { return e.get().indexOf(A.block) !== -1; } catch (x) { return false; } });
+    log('redaktoriai:', found.map(function (e) { return e.kind; }), 'su data-sqe-block:', hits.length);
+    return hits;
+  }
+
+  // ---------- Šaltinio modelis ----------
+  function parseSource(html) { var t = document.createElement('template'); t.innerHTML = html; return t; }
+  function serialize(t) { return t.innerHTML; }
+
+  function srcBlocks() { return arr(state.tpl.content.querySelectorAll('[' + A.block + ']')); }
+  function renderedRoot(id) { return document.querySelector('[' + A.block + '="' + cssEsc(id) + '"]'); }
+  // Puslapyje rodomas atitikmuo randamas kaskart iš naujo, nes Squarespace bloką perpiešia.
+  function renderedField(id, idx, srcCount) {
+    var r = renderedRoot(id); if (!r) return null;
+    var list = r.querySelectorAll(FIELD_SEL);
+    return list.length === srcCount ? list[idx] : null;
+  }
+  function syncRendered() {
+    srcBlocks().forEach(function (s) {
+      var r = renderedRoot(s.getAttribute(A.block)); if (!r) return;
+      var st = s.getAttribute('style'); if (st == null) r.removeAttribute('style'); else r.setAttribute('style', st);
+      r.innerHTML = s.innerHTML;
+    });
+  }
+
+  // ---------- Tekstas ----------
+  function readText(el) {
+    var out = '';
+    el.childNodes.forEach(function (n) { out += n.nodeName === 'BR' ? '\n' : n.textContent.replace(/\s+/g, ' '); });
+    return out.split('\n').map(function (s) { return s.trim(); }).join('\n').trim();
+  }
+  function writeText(el, v) {
+    var d = el.ownerDocument; el.textContent = '';
+    v.split('\n').forEach(function (line, i) { if (i) el.appendChild(d.createElement('br')); el.appendChild(d.createTextNode(line)); });
+  }
+  var ALLOWED = /^(B|STRONG|I|EM|U|BR|SPAN|A|SMALL|SUP|SUB)$/;
+  function sanitize(html) {
+    var t = document.createElement('template'); t.innerHTML = html;
+    arr(t.content.querySelectorAll('*')).forEach(function (el) {
+      if (!ALLOWED.test(el.tagName)) {
+        if (/^(SCRIPT|STYLE|IFRAME|OBJECT|EMBED)$/.test(el.tagName)) { el.remove(); return; }
+        el.replaceWith.apply(el, arr(el.childNodes)); return;
+      }
+      arr(el.attributes).forEach(function (a) {
+        if (/^on/i.test(a.name) || (a.name === 'href' && /^\s*javascript:/i.test(a.value))) el.removeAttribute(a.name);
+      });
+    });
+    return t.innerHTML;
+  }
+
+  // ---------- Spalvos ----------
+  function parseColors(s) {
+    if (!s) return [];
+    return s.split(';').map(function (p) {
+      var i = p.indexOf(':'); if (i < 0) return null;
+      var v = p.slice(0, i).trim(), l = p.slice(i + 1).trim();
+      return /^--[\w-]+$/.test(v) ? { v: v, l: l || v } : null;
+    }).filter(Boolean);
+  }
+  function toHex(v) {
+    v = (v || '').trim();
+    var m = /^#([0-9a-f]{3})$/i.exec(v);
+    if (m) return '#' + m[1].split('').map(function (c) { return c + c; }).join('').toLowerCase();
+    if (/^#[0-9a-f]{6}$/i.test(v)) return v.toLowerCase();
+    if (/^#[0-9a-f]{8}$/i.test(v)) return v.slice(0, 7).toLowerCase();
+    m = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i.exec(v);
+    if (m) return '#' + [m[1], m[2], m[3]].map(function (n) { return ('0' + (+n).toString(16)).slice(-2); }).join('');
+    return null;
+  }
+  function validColor(v) { return !!(window.CSS && CSS.supports && CSS.supports('color', v)); }
+
+  // ---------- Būsena ----------
+  var state = {
+    editor: null, tpl: null, base: null, dirty: false,
+    history: [], future: [], lastKey: null, lastTime: 0, open: false, mode: null, timer: null
+  };
+
+  function change(key, label, fn) {
+    var now = Date.now();
+    if (!(state.lastKey === key && now - state.lastTime < 1200)) {
+      state.history.push({ html: serialize(state.tpl), label: label });
+      if (state.history.length > 100) state.history.shift();
+    }
+    state.lastKey = key; state.lastTime = now; state.future = [];
+    fn();
+    setDirty(true);
+  }
+  function restore(html) {
+    state.tpl = parseSource(html); state.lastKey = null;
+    syncRendered(); render(); setDirty(html !== state.base);
+  }
+  function undo() {
+    var prev = state.history.pop(); if (!prev) return;
+    state.future.push({ html: serialize(state.tpl), label: prev.label });
+    restore(prev.html); setStatus('Atšaukta: ' + prev.label);
+  }
+  function redo() {
+    var next = state.future.pop(); if (!next) return;
+    state.history.push({ html: serialize(state.tpl), label: next.label });
+    restore(next.html); setStatus('Grąžinta: ' + next.label);
+  }
+  function setDirty(d) {
+    state.dirty = d;
+    ui.undo.disabled = !state.history.length;
+    ui.redo.disabled = !state.future.length;
+    ui.apply.disabled = !(d && state.editor);
+    ui.copy.disabled = !state.tpl;
+    if (d && state.editor) setStatus('Yra pakeitimų, dar neperkeltų į kodo bloką.');
+  }
+
+  // ---------- UI pagalbininkai ----------
+  var host, root, ui = {};
+  function h(tag, attrs, children) {
+    var el = document.createElement(tag);
+    if (attrs) Object.keys(attrs).forEach(function (k) {
+      var v = attrs[k]; if (v == null || v === false) return;
+      if (k === 'class') el.className = v;
+      else if (k === 'text') el.textContent = v;
+      else if (k.slice(0, 2) === 'on') el.addEventListener(k.slice(2), v);
+      else el.setAttribute(k, v === true ? '' : v);
+    });
+    (children || []).forEach(function (c) { if (c != null) el.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
+    return el;
+  }
+  var uid = 0;
+  function fieldWrap(label, control, note) {
+    var id = 'sqe-f' + (++uid);
+    var target = control.matches('input,textarea') ? control : control.querySelector('input,textarea');
+    if (target) target.id = id;
+    return h('div', { class: 'field' }, [h('label', { for: id, text: label }), control, note ? h('p', { class: 'note', text: note }) : null]);
+  }
+  function setStatus(msg, kind) { ui.status.textContent = msg; ui.status.className = 'status' + (kind ? ' ' + kind : ''); }
+
+  var reduceMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var hlTimer;
+  function highlight(el) {
+    if (!el) return;
+    el.scrollIntoView({ block: 'center', behavior: reduceMotion ? 'auto' : 'smooth' });
+    var prev = el.style.outline, prevOff = el.style.outlineOffset;
+    el.style.outline = '2px dashed #2f6fb0'; el.style.outlineOffset = '3px';
+    clearTimeout(hlTimer);
+    hlTimer = setTimeout(function () { el.style.outline = prev; el.style.outlineOffset = prevOff; }, 1400);
+  }
+
+  // ---------- Laukai ----------
+  function makeCtx(srcRoot) {
+    var id = srcRoot.getAttribute(A.block);
+    var fields = arr(srcRoot.querySelectorAll(FIELD_SEL));
+    return {
+      id: id, fields: fields,
+      r: function (el) { return renderedField(id, fields.indexOf(el), fields.length); },
+      key: function (el, part) { return id + ':' + fields.indexOf(el) + ':' + part; }
+    };
+  }
+
+  function textField(el, ctx) {
+    var label = el.getAttribute(A.text) || 'Tekstas';
+    var isHtml = el.hasAttribute(A.html);
+    var val = isHtml ? el.innerHTML.trim() : readText(el);
+    var multi = isHtml || /\n/.test(val) || val.length > 50;
+    var input = multi ? h('textarea', { rows: String(Math.min(8, Math.max(2, Math.ceil(val.length / 40)))) }) : h('input', { type: 'text' });
+    input.value = val;
+    input.addEventListener('focus', function () { highlight(ctx.r(el)); });
+    input.addEventListener('input', function () {
+      change(ctx.key(el, 't'), label, function () {
+        var r = ctx.r(el);
+        if (isHtml) { var s = sanitize(input.value); el.innerHTML = s; if (r) r.innerHTML = s; }
+        else { writeText(el, input.value); if (r) writeText(r, input.value); }
+      });
+    });
+    return fieldWrap(label, input, isHtml ? 'Galima naudoti paprastą formatavimą: <strong>, <em>, <br>.' : null);
+  }
+
+  function linkField(el, ctx) {
+    var label = el.getAttribute(A.link) || 'Nuoroda';
+    var tEl = el.querySelector('[' + A.linkText + ']') || el;
+    var textEditable = tEl !== el || !el.querySelector('*:not(br)');
+    var group = h('fieldset', { class: 'group' }, [h('legend', { text: label })]);
+
+    if (textEditable) {
+      var t = h('input', { type: 'text' }); t.value = readText(tEl);
+      t.addEventListener('focus', function () { highlight(ctx.r(el)); });
+      t.addEventListener('input', function () {
+        change(ctx.key(el, 't'), label + ': tekstas', function () {
+          writeText(tEl, t.value);
+          var r = ctx.r(el); if (r) writeText(r.querySelector('[' + A.linkText + ']') || r, t.value);
+        });
+      });
+      group.appendChild(fieldWrap('Tekstas', t));
+    }
+
+    var href = h('input', { type: 'text', list: 'sqe-pages', spellcheck: 'false', placeholder: '/puslapis arba https://…' });
+    href.value = el.getAttribute('href') || '';
+    href.addEventListener('focus', function () { highlight(ctx.r(el)); });
+    href.addEventListener('change', function () {
+      var v = href.value.trim();
+      if (/^\s*javascript:/i.test(v)) { href.setAttribute('aria-invalid', 'true'); setStatus('Tokia nuoroda neleidžiama.', 'err'); return; }
+      href.removeAttribute('aria-invalid');
+      change(ctx.key(el, 'h'), label + ': adresas', function () {
+        el.setAttribute('href', v); var r = ctx.r(el); if (r) r.setAttribute('href', v);
+      });
+    });
+    group.appendChild(fieldWrap('Adresas', href));
+
+    var nt = h('input', { type: 'checkbox' }); nt.checked = el.getAttribute('target') === '_blank';
+    nt.addEventListener('change', function () {
+      change(ctx.key(el, 'n'), label + ': naujas skirtukas', function () {
+        [el, ctx.r(el)].forEach(function (a) {
+          if (!a) return;
+          if (nt.checked) { a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener'); }
+          else { a.removeAttribute('target'); if (a.getAttribute('rel') === 'noopener') a.removeAttribute('rel'); }
+        });
+      });
+    });
+    group.appendChild(h('label', { class: 'check' }, [nt, 'Atidaryti naujame skirtuke']));
+    return group;
+  }
+
+  function imageField(el, ctx) {
+    var label = el.getAttribute(A.image) || 'Paveikslėlis';
+    var group = h('fieldset', { class: 'group' }, [h('legend', { text: label })]);
+    var thumb = h('img', { class: 'thumb', alt: '', src: el.getAttribute('src') || '' });
+    group.appendChild(thumb);
+    var src = h('input', { type: 'text', spellcheck: 'false', placeholder: 'https://images.squarespace-cdn.com/…' });
+    src.value = el.getAttribute('src') || '';
+    src.addEventListener('focus', function () { highlight(ctx.r(el)); });
+    src.addEventListener('change', function () {
+      var v = src.value.trim();
+      change(ctx.key(el, 's'), label + ': adresas', function () {
+        [el, ctx.r(el)].forEach(function (img) {
+          if (!img) return;
+          img.setAttribute('src', v); img.removeAttribute('srcset'); img.removeAttribute('sizes');
+        });
+        thumb.src = v;
+      });
+    });
+    group.appendChild(fieldWrap('Paveikslėlio adresas', src, 'Įkelkite nuotrauką į Squarespace ir įklijuokite jos adresą.'));
+    var alt = h('input', { type: 'text' }); alt.value = el.getAttribute('alt') || '';
+    alt.addEventListener('input', function () {
+      change(ctx.key(el, 'a'), label + ': aprašymas', function () {
+        el.setAttribute('alt', alt.value); var r = ctx.r(el); if (r) r.setAttribute('alt', alt.value);
+      });
+    });
+    group.appendChild(fieldWrap('Aprašymas (alt)', alt));
+    return group;
+  }
+
+  function colorField(srcRoot, c) {
+    var id = srcRoot.getAttribute(A.block);
+    var val = srcRoot.style.getPropertyValue(c.v).trim();
+    var text = h('input', { type: 'text', spellcheck: 'false', 'aria-label': c.l + ' (reikšmė)' }); text.value = val;
+    var pick = h('input', { type: 'color', 'aria-label': c.l });
+    var hx = toHex(val); if (hx) pick.value = hx;
+    function apply(v) {
+      change(id + ':' + c.v, 'Spalva: ' + c.l, function () {
+        srcRoot.style.setProperty(c.v, v);
+        var r = renderedRoot(id); if (r) r.style.setProperty(c.v, v);
+      });
+    }
+    pick.addEventListener('focus', function () { highlight(renderedRoot(id)); });
+    pick.addEventListener('input', function () { text.value = pick.value; text.removeAttribute('aria-invalid'); apply(pick.value); });
+    text.addEventListener('change', function () {
+      var v = text.value.trim();
+      if (!validColor(v)) { text.setAttribute('aria-invalid', 'true'); setStatus('„' + v + '“ nėra spalva. Pvz.: #1f6f5c', 'err'); return; }
+      text.removeAttribute('aria-invalid');
+      var x = toHex(v); if (x) pick.value = x;
+      apply(v);
+    });
+    return fieldWrap(c.l, h('div', { class: 'color' }, [pick, text]), val ? null : 'Kintamasis nenustatytas bloko style atribute.');
+  }
+
+  // ---------- Pasikartojantys elementai ----------
+  function listOp(label, fn) {
+    change('list:' + Math.random(), label, fn);
+    syncRendered(); render();
+  }
+  function itemTitle(item, n) {
+    var f = item.querySelector('[' + A.text + ']');
+    var t = f ? readText(f).split('\n')[0] : '';
+    return n + '. ' + (t.length > 40 ? t.slice(0, 40) + '…' : t || 'Elementas');
+  }
+  function buildList(listEl, ctx) {
+    var label = listEl.getAttribute(A.list) || 'Sąrašas';
+    var box = h('div', { class: 'list' }, [h('h3', { text: label })]);
+    var items = function () { return arr(listEl.children).filter(function (c) { return c.hasAttribute(A.item); }); };
+    var all = items();
+    all.forEach(function (item, i) {
+      var head = h('div', { class: 'item-head' }, [
+        h('strong', { text: itemTitle(item, i + 1) }),
+        h('button', { type: 'button', class: 'mini', 'aria-label': 'Perkelti aukštyn', disabled: i === 0, onclick: function () {
+          listOp(label + ': perkelta', function () { item.previousElementSibling && listEl.insertBefore(item, item.previousElementSibling); });
+        } }, ['↑']),
+        h('button', { type: 'button', class: 'mini', 'aria-label': 'Perkelti žemyn', disabled: i === all.length - 1, onclick: function () {
+          listOp(label + ': perkelta', function () { var nx = item.nextElementSibling; if (nx) listEl.insertBefore(nx, item); });
+        } }, ['↓']),
+        h('button', { type: 'button', class: 'mini', onclick: function () {
+          listOp(label + ': dubliuota', function () { item.after(item.cloneNode(true)); });
+        } }, ['Dubliuoti']),
+        h('button', { type: 'button', class: 'mini danger', disabled: all.length <= 1, onclick: function () {
+          listOp(label + ': pašalinta', function () { item.remove(); });
+        } }, ['Pašalinti'])
+      ]);
+      var body = h('div', { class: 'item' }, [head]);
+      walk(item, body, ctx);
+      box.appendChild(body);
+    });
+    box.appendChild(h('button', { type: 'button', class: 'ghost add', onclick: function () {
+      var last = items().pop(); if (!last) return;
+      listOp(label + ': pridėta', function () { last.after(last.cloneNode(true)); });
+    } }, ['Pridėti elementą']));
+    return box;
+  }
+
+  function walk(node, container, ctx) {
+    arr(node.children).forEach(function (el) {
+      if (el.hasAttribute(A.list)) { container.appendChild(buildList(el, ctx)); return; }
+      if (el.hasAttribute(A.text)) { container.appendChild(textField(el, ctx)); return; }
+      if (el.hasAttribute(A.link)) container.appendChild(linkField(el, ctx));
+      else if (el.hasAttribute(A.image)) container.appendChild(imageField(el, ctx));
+      if (el.tagName !== 'STYLE' && el.tagName !== 'SCRIPT') walk(el, container, ctx);
+    });
+  }
+
+  // ---------- Atvaizdavimas ----------
+  function buildBlock(srcRoot) {
+    var ctx = makeCtx(srcRoot);
+    var rRoot = renderedRoot(ctx.id);
+    var sec = h('section', { class: 'block' }, [h('h2', { text: srcRoot.getAttribute(A.title) || ctx.id })]);
+    if (!rRoot || rRoot.querySelectorAll(FIELD_SEL).length !== ctx.fields.length) {
+      sec.appendChild(h('p', { class: 'note', text: 'Gyva peržiūra šiam blokui neveikia. Pakeitimai pasimatys perkėlus juos į kodo bloką.' }));
+    }
+    var colors = parseColors(srcRoot.getAttribute(A.colors));
+    if (colors.length) {
+      var cg = h('fieldset', { class: 'group' }, [h('legend', { text: 'Spalvos' })]);
+      colors.forEach(function (c) { cg.appendChild(colorField(srcRoot, c)); });
+      sec.appendChild(cg);
+    }
+    walk(srcRoot, sec, ctx);
+    return sec;
+  }
+
+  function render() {
+    var top = ui.body.scrollTop;
+    ui.body.textContent = '';
+    var blocks = srcBlocks();
+    if (!blocks.length) {
+      ui.body.appendChild(h('div', { class: 'empty' }, [h('p', { text: 'Šiame kodo bloke nėra elementų su data-sqe-block atributu.' })]));
+      return;
+    }
+    blocks.forEach(function (b) { ui.body.appendChild(buildBlock(b)); });
+    ui.body.scrollTop = top;
+  }
+
+  function renderEmpty() {
+    ui.body.textContent = '';
+    var onPage = arr(document.querySelectorAll('[' + A.block + ']'));
+    var box = h('div', { class: 'empty' }, [
+      h('p', { text: 'Atidarykite Code bloko redagavimą (Edit), ir čia atsiras jo laukai.' })
+    ]);
+    if (onPage.length) {
+      box.appendChild(h('p', { class: 'note', text: 'Redaguojami blokai šiame puslapyje:' }));
+      var ul = h('ul', { class: 'blocks' });
+      onPage.forEach(function (b) {
+        ul.appendChild(h('li', null, [h('button', { type: 'button', class: 'link', onclick: function () { highlight(b); } },
+          [b.getAttribute(A.title) || b.getAttribute(A.block)])]));
+      });
+      box.appendChild(ul);
+    } else {
+      box.appendChild(h('p', { class: 'note', text: 'Šiame puslapyje redaguojamų blokų nerasta.' }));
+    }
+    ui.body.appendChild(box);
+  }
+
+  function collectPages() {
+    var dl = root.getElementById('sqe-pages'); dl.textContent = '';
+    var seen = {};
+    arr(document.querySelectorAll('a[href^="/"]')).forEach(function (a) {
+      var href = a.getAttribute('href').split('?')[0];
+      if (seen[href] || /^\/(config|s\/|api\/)/.test(href)) return;
+      seen[href] = 1;
+      dl.appendChild(h('option', { value: href, label: (a.textContent || '').trim().slice(0, 60) }));
+    });
+  }
+
+  // ---------- Susiejimas su kodo redaktoriumi ----------
+  function bind(ed) {
+    var src = ed.get();
+    if (state.dirty && state.tpl && src === state.base) {
+      state.editor = ed; state.mode = 'bound';
+      setStatus('Kodo redaktorius vėl atidarytas. Neperkelti pakeitimai išsaugoti.');
+      setDirty(true); return;
+    }
+    state.editor = ed; state.mode = 'bound';
+    state.tpl = parseSource(src); state.base = src;
+    state.history = []; state.future = []; state.lastKey = null;
+    render(); setDirty(false);
+    setStatus('Prijungta prie kodo bloko (' + ed.kind + ').', 'ok');
+  }
+  function unbind() {
+    state.editor = null;
+    if (state.dirty) {
+      state.mode = 'closed-dirty';
+      setStatus('Kodo redaktorius uždarytas, o pakeitimai neperkelti. Atidarykite bloką iš naujo arba nukopijuokite HTML.', 'err');
+      setDirty(true);
+    } else {
+      state.tpl = null; state.mode = null;
+    }
+  }
+  function tick() {
+    if (state.editor && !visible(state.editor.el)) unbind();
+    if (!state.editor) {
+      var eds = findCodeEditors();
+      if (eds.length) bind(eds[0]);
+      else if (state.mode === null) { state.mode = 'empty'; renderEmpty(); setStatus('Laukiama atidaryto kodo bloko.'); setDirty(false); }
+    }
+  }
+
+  function applyToEditor() {
+    if (!state.editor) return;
+    var html = serialize(state.tpl);
+    try {
+      var current = state.editor.get();
+      if (current !== state.base && !window.confirm('Kodas bloke pasikeitė po to, kai jį atidarėte. Perrašyti jį šiais pakeitimais?')) return;
+      state.editor.set(html);
+      if (state.editor.get() !== html) throw new Error('redaktorius nepriėmė reikšmės');
+      state.base = html; setDirty(false);
+      setStatus('Perkelta. Dabar išsaugokite Squarespace bloką ir puslapį.', 'ok');
+      setTimeout(render, 400);
+    } catch (e) {
+      setStatus('Nepavyko įrašyti į kodo bloką (' + e.message + '). Naudokite „Kopijuoti HTML“.', 'err');
+    }
+  }
+  function copyText(text, okMsg) {
+    function fallback() {
+      var ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); setStatus(okMsg, 'ok'); } catch (e) { setStatus('Nukopijuoti nepavyko.', 'err'); }
+      ta.remove();
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function () { setStatus(okMsg, 'ok'); }, fallback);
+    else fallback();
+  }
+  function copyHtml() { if (state.tpl) copyText(serialize(state.tpl), 'HTML nukopijuotas. Įklijuokite jį į Code bloką vietoje seno kodo.'); }
+  function diagnostics() {
+    var lines = ['SQE ' + VERSION, 'URL: ' + location.href, 'Rėmelyje: ' + (window.top !== window.self)];
+    sameOriginDocs().forEach(function (ctx, i) {
+      var d = ctx.doc;
+      lines.push('--- dokumentas ' + i + ': ' + (d.location ? d.location.pathname : '?'));
+      ['.CodeMirror', '.cm-editor', '.ace_editor', '.monaco-editor', 'textarea', '[contenteditable="true"]', '.sqs-block-code', '[' + A.block + ']'].forEach(function (s) {
+        var n = d.querySelectorAll(s);
+        if (n.length) lines.push(s + ': ' + n.length + ' (matomi: ' + arr(n).filter(visible).length + ')');
+      });
+      arr(d.querySelectorAll('textarea,[contenteditable="true"]')).filter(visible).forEach(function (el) {
+        var p = el.parentElement;
+        lines.push('  ' + el.tagName + ' .' + String(el.className || '').slice(0, 80) + ' | tėvas: ' + (p ? p.tagName + ' .' + String(p.className || '').slice(0, 80) : '-'));
+      });
+    });
+    lines.push('Rasti kodo redaktoriai su data-sqe-block: ' + (findCodeEditors().map(function (e) { return e.kind; }).join(', ') || 'nėra'));
+    copyText(lines.join('\n'), 'Diagnostika nukopijuota. Atsiųskite ją kūrėjui.');
+  }
+
+  // ---------- Panelė ----------
+  var CSS_TEXT = [
+    ':host{all:initial}',
+    '*{box-sizing:border-box}',
+    '.toggle,.panel{font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#1f2328}',
+    '.toggle{position:fixed;right:16px;bottom:16px;z-index:2147483000;background:#16324f;color:#fff;border:0;border-radius:999px;padding:11px 18px;font-weight:600;cursor:pointer;box-shadow:0 2px 12px rgba(22,50,79,.35)}',
+    '.panel{position:fixed;top:0;right:0;bottom:0;z-index:2147483000;width:min(380px,100vw);background:#fff;border-left:1px solid #d6dbe1;display:flex;flex-direction:column;box-shadow:-4px 0 24px rgba(20,30,40,.12)}',
+    '.panel.left{right:auto;left:0;border-left:0;border-right:1px solid #d6dbe1}',
+    '.left~.toggle,.toggle.left{right:auto;left:16px}',
+    '[hidden]{display:none!important}',
+    '.head{display:flex;align-items:center;gap:4px;padding:12px 12px 12px 16px;border-bottom:1px solid #e6e9ed}',
+    '.head strong{flex:1;font-size:15px}',
+    '.ver{color:#6a737d;font-size:12px;font-weight:400;margin-left:6px}',
+    '.status{margin:0;padding:10px 16px;font-size:13px;color:#3d4650;background:#f4f6f8;border-bottom:1px solid #e6e9ed}',
+    '.status.err{background:#fdecec;color:#8a1c1c}',
+    '.status.ok{background:#e9f5ee;color:#1d5e36}',
+    '.toolbar{display:flex;gap:6px;padding:8px 16px;border-bottom:1px solid #e6e9ed}',
+    '.body{flex:1;overflow:auto;padding:4px 16px 24px}',
+    '.block h2{font-size:15px;margin:18px 0 10px}',
+    '.field{margin:0 0 12px}',
+    '.field>label{display:block;font-size:12px;font-weight:600;color:#3d4650;margin-bottom:4px}',
+    'input[type=text],textarea{width:100%;font:inherit;padding:7px 9px;border:1px solid #c9cfd6;border-radius:6px;background:#fff;color:inherit}',
+    'textarea{resize:vertical;min-height:60px}',
+    'input:focus-visible,textarea:focus-visible,button:focus-visible{outline:2px solid #2f6fb0;outline-offset:1px}',
+    '[aria-invalid=true]{border-color:#c0392b!important}',
+    '.group{border:0;padding:0;margin:0 0 14px}',
+    '.group>legend{font-size:13px;font-weight:600;padding:0;margin-bottom:8px}',
+    '.color{display:flex;gap:8px;align-items:center}',
+    '.color input[type=color]{flex:none;width:42px;height:34px;padding:2px;border:1px solid #c9cfd6;border-radius:6px;background:#fff;cursor:pointer}',
+    '.list{border:1px solid #e1e5ea;border-radius:8px;padding:10px 12px;margin:0 0 14px}',
+    '.list>h3{font-size:13px;margin:0 0 4px}',
+    '.item{border-top:1px solid #eef0f3;padding-top:10px;margin-top:10px}',
+    '.item-head{display:flex;align-items:center;gap:4px;margin-bottom:8px}',
+    '.item-head strong{flex:1;min-width:0;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+    'button{font:inherit;cursor:pointer}',
+    'button:disabled{opacity:.45;cursor:default}',
+    '.ghost{background:#fff;border:1px solid #c9cfd6;border-radius:6px;padding:5px 10px;font-size:13px;color:#1f2328}',
+    '.mini{background:#fff;border:1px solid #d6dbe1;border-radius:5px;padding:2px 7px;font-size:12px;color:#1f2328}',
+    '.mini.danger{color:#8a1c1c}',
+    '.primary{background:#16324f;color:#fff;border:0;border-radius:6px;padding:9px 14px;font-weight:600}',
+    '.icon{background:none;border:0;font-size:18px;line-height:1;padding:4px 8px;color:#3d4650;border-radius:5px}',
+    '.foot{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 16px;border-top:1px solid #e6e9ed}',
+    '.link{background:none;border:0;padding:0;color:#2f6fb0;text-decoration:underline;font-size:13px;text-align:left}',
+    '.note{font-size:12px;color:#6a737d;margin:4px 0 10px}',
+    '.check{display:flex;gap:6px;align-items:center;font-size:13px}',
+    '.thumb{display:block;max-width:100%;max-height:120px;border-radius:6px;margin-bottom:8px;background:#f4f6f8}',
+    '.thumb[src=""]{display:none}',
+    '.empty p{margin:16px 0 6px}',
+    '.blocks{margin:0;padding-left:18px}',
+    '.add{margin-top:10px}'
+  ].join('\n');
+
+  function togglePanel() {
+    state.open = !state.open;
+    ui.panel.hidden = !state.open;
+    ui.toggle.hidden = state.open;
+    ui.toggle.setAttribute('aria-expanded', String(state.open));
+    if (state.open) {
+      collectPages(); state.mode = state.mode === 'bound' || state.mode === 'closed-dirty' ? state.mode : null;
+      tick(); state.timer = setInterval(tick, 1000);
+      ui.panel.querySelector('.icon[data-close]').focus();
+    } else {
+      clearInterval(state.timer); ui.toggle.focus();
+    }
+  }
+  function toggleSide() {
+    var left = !ui.panel.classList.contains('left');
+    ui.panel.classList.toggle('left', left); ui.toggle.classList.toggle('left', left);
+    sset('sqe-side', left ? 'left' : 'right');
+  }
+
+  function mount() {
+    host = document.createElement('div');
+    host.id = 'sqe-host';
+    document.body.appendChild(host);
+    root = host.attachShadow({ mode: 'open' });
+    root.appendChild(h('style', { text: CSS_TEXT }));
+    root.appendChild(h('datalist', { id: 'sqe-pages' }));
+
+    ui.toggle = h('button', { type: 'button', class: 'toggle', 'aria-expanded': 'false', onclick: togglePanel }, ['Turinys']);
+    ui.status = h('p', { class: 'status', role: 'status' });
+    ui.undo = h('button', { type: 'button', class: 'ghost', onclick: undo, disabled: true }, ['Atšaukti']);
+    ui.redo = h('button', { type: 'button', class: 'ghost', onclick: redo, disabled: true }, ['Grąžinti']);
+    ui.copy = h('button', { type: 'button', class: 'ghost', onclick: copyHtml, disabled: true }, ['Kopijuoti HTML']);
+    ui.apply = h('button', { type: 'button', class: 'primary', onclick: applyToEditor, disabled: true }, ['Perkelti į kodo bloką']);
+    ui.body = h('div', { class: 'body' });
+    ui.panel = h('aside', { class: 'panel', hidden: true, 'aria-label': 'Turinio redaktorius' }, [
+      h('div', { class: 'head' }, [
+        h('strong', null, ['Turinio redaktorius', h('span', { class: 'ver', text: 'v' + VERSION })]),
+        h('button', { type: 'button', class: 'icon', 'aria-label': 'Perkelti panelę į kitą pusę', title: 'Kita pusė', onclick: toggleSide }, ['⇆']),
+        h('button', { type: 'button', class: 'icon', 'data-close': '', 'aria-label': 'Uždaryti', onclick: togglePanel }, ['×'])
+      ]),
+      ui.status,
+      h('div', { class: 'toolbar' }, [ui.undo, ui.redo, ui.copy]),
+      ui.body,
+      h('div', { class: 'foot' }, [ui.apply, h('button', { type: 'button', class: 'link', onclick: diagnostics }, ['Diagnostika'])])
+    ]);
+    root.appendChild(ui.panel);
+    root.appendChild(ui.toggle);
+    if (sget('sqe-side') === 'left') { ui.panel.classList.add('left'); ui.toggle.classList.add('left'); }
+    ui.panel.addEventListener('keydown', function (e) { if (e.key === 'Escape') togglePanel(); });
+    log('įkelta', VERSION);
+  }
+
+  if (document.body) mount(); else document.addEventListener('DOMContentLoaded', mount);
+})();
