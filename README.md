@@ -1,4 +1,4 @@
-# SQE — innholdsredigering for Squarespace-kodeblokker (v0.2.1)
+# SQE — innholdsredigering for Squarespace-kodeblokker (v0.2.2)
 
 Gjør tekster, farger, knapper, bilder og gjentatte elementer i Squarespace-kodeblokker om til enkle felt i Squarespace-redigeringsverktøyet. Én linje i Code Injection, én fil på GitHub, fungerer i alle prosjekter.
 
@@ -14,7 +14,7 @@ Gjør tekster, farger, knapper, bilder og gjentatte elementer i Squarespace-kode
 Squarespace: **Pages → Custom Code → Code Injection → Footer** (søk etter «code injection» i Settings hvis du ikke finner den). Legg linjen til nederst, under eventuell eksisterende kode:
 
 ```html
-<script src="https://cdn.jsdelivr.net/gh/gasta-design/sqe-editor@v0.2.1/sqe.js" defer></script>
+<script src="https://cdn.jsdelivr.net/gh/gasta-design/sqe-editor@v0.2.2/sqe.js" defer></script>
 ```
 
 På den offentlige siden sjekker skriptet bare om redigeringsverktøyet er åpent, og avslutter umiddelbart. Code Injection er ikke tilgjengelig i alle Squarespace-abonnementer.
@@ -22,7 +22,7 @@ På den offentlige siden sjekker skriptet bare om redigeringsverktøyet er åpen
 ## 2. Bruk
 
 1. Legg til en kodeblokk (i blokkmenyen heter den **Code (Legacy)**), lim inn HTML som følger `KONVENSJON.md`, og lagre siden.
-2. Åpne siden i redigeringsmodus. Nede til høyre vises knappen **Innhold**. Åpne den.
+2. Åpne siden i redigeringsverktøyet. Fanen **Innhold** vises midt på venstre kant av siden (snarvei: **Alt + Shift + I**). Åpne den. Med ⇆ øverst i panelet flytter du det til høyre side.
 3. Åpne redigering av kodeblokken (Edit). Feltene vises i panelet.
 4. Gjør endringene, trykk **Overfør til kodeblokken**, og lagre deretter blokken og siden.
 
@@ -34,7 +34,7 @@ For ekstra feilsøking, skriv i nettleserkonsollen: `localStorage.setItem('sqe-d
 
 Bruk alltid en bestemt versjonstagg, ikke `@main`: jsDelivr mellomlagrer filer, så endringer på `@main` kan bruke flere timer på å nå nettstedene. Når en ny versjon er publisert (GitHub → Releases), bytt tagg i Code Injection-linjen på hvert nettsted.
 
-## Kjente begrensninger (v0.2.1)
+## Kjente begrensninger (v0.2.2)
 
 - Bilder byttes ved å lime inn en adresse; det finnes ingen bla-funksjon for Squarespace Asset Library ennå.
 - Ved lagring blir koden serialisert på nytt: innholdet er det samme, men formateringen kan endre seg litt (f.eks. blir `&` i lenker til `&amp;`).
