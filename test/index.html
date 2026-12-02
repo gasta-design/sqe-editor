@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="lt">
+<html lang="nb">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SQE – vietinis testas</title>
+<title>SQE – lokal test</title>
 <style>
   body{margin:0;font:15px/1.5 system-ui,sans-serif;color:#1f2328;background:#fff}
   .wrap{display:grid;grid-template-columns:1fr 1fr;gap:24px;padding:24px;padding-right:404px}
@@ -16,59 +16,68 @@
 <body>
 <div class="wrap">
   <div>
-    <h1>Kodo redaktorius (imitacija)</h1>
-    <p class="hint">Atitinka Squarespace Code bloko langą. Paslėpkite jį mygtuku, kad patikrintumėte „uždaryto redaktoriaus“ būseną.</p>
-    <button type="button" id="toggle">Slėpti / rodyti kodo redaktorių</button>
+    <h1>Koderedigerer (simulering)</h1>
+    <p class="hint">Tilsvarer kodeblokkvinduet i Squarespace. Skjul det med knappen for å teste tilstanden «lukket redigerer».</p>
+    <button type="button" id="toggle">Skjul / vis koderedigereren</button>
     <textarea id="code" spellcheck="false"></textarea>
   </div>
   <div>
-    <h1>Puslapis</h1>
-    <p class="hint">Čia rodomas blokas, kaip jį matytų lankytojas.</p>
+    <h1>Side</h1>
+    <p class="hint">Her vises blokken slik en besøkende ser den.</p>
     <div class="sqs-block-code" id="preview"></div>
   </div>
 </div>
 
-<template id="src"><section class="gx-offer" data-sqe-block="pasiulymas-01" data-sqe-title="Pasiūlymas su DUK" data-sqe-colors="--gx-bg: Fonas; --gx-ink: Tekstas; --gx-accent: Mygtuko fonas; --gx-accent-ink: Mygtuko tekstas" style="--gx-bg:#e8efec; --gx-ink:#13302a; --gx-accent:#1f6f5c; --gx-accent-ink:#ffffff;">
+<template id="src"><section class="gx-offer"
+  data-sqe-block="tilbud-01"
+  data-sqe-title="Tilbud med spørsmål og svar"
+  data-sqe-colors="--gx-bg: Bakgrunn; --gx-ink: Tekst; --gx-accent: Knappebakgrunn; --gx-accent-ink: Knappetekst"
+  style="--gx-bg:#e8efec; --gx-ink:#13302a; --gx-accent:#1f6f5c; --gx-accent-ink:#ffffff;">
   <style>
-    .gx-offer{background:var(--gx-bg);color:var(--gx-ink);padding:40px 32px;border-radius:14px}
-    .gx-offer h2{margin:0 0 .4em;font-size:36px;line-height:1.1;color:inherit;max-width:22ch}
+    .gx-offer{background:var(--gx-bg);color:var(--gx-ink);padding:clamp(36px,6vw,80px) clamp(20px,5vw,60px);border-radius:14px}
+    .gx-offer h2{margin:0 0 .4em;font-size:clamp(28px,4vw,44px);line-height:1.1;color:inherit;max-width:22ch}
     .gx-offer .gx-lead{max-width:60ch;font-size:1.1em;margin:0 0 1.6em}
     .gx-offer .gx-media{max-width:100%;border-radius:10px;display:block;margin:0 0 1.6em}
     .gx-offer .gx-actions{display:flex;flex-wrap:wrap;gap:12px;margin:0 0 2.4em}
     .gx-offer .gx-btn{display:inline-block;padding:.8em 1.4em;border-radius:999px;background:var(--gx-accent);color:var(--gx-accent-ink);text-decoration:none;font-weight:600}
     .gx-offer .gx-btn--alt{background:transparent;color:var(--gx-ink);box-shadow:inset 0 0 0 2px currentColor}
-    .gx-offer .gx-faq{display:grid;gap:10px}
+    .gx-offer .gx-faq{display:grid;gap:10px;max-width:760px}
     .gx-offer details{background:rgba(255,255,255,.6);border-radius:10px;padding:14px 18px}
     .gx-offer summary{cursor:pointer;font-weight:600}
     .gx-offer details p{margin:.6em 0 0}
   </style>
-  <h2 data-sqe-text="Antraštė">Kelionė su patogiu persėdimu</h2>
-  <p class="gx-lead" data-sqe-text="Įžanga">Išvykstame kasdien. Bilietą galite įsigyti internetu arba pas vairuotoją.</p>
-  <img class="gx-media" data-sqe-image="Nuotrauka" alt="Autobusas prie stotelės" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 300'%3E%3Crect width='800' height='300' fill='%23cfdcd7'/%3E%3C/svg%3E">
+
+  <h2 data-sqe-text="Overskrift">Reis med enkelt bytte</h2>
+  <p class="gx-lead" data-sqe-text="Ingress">Vi kjører hver dag. Billett kan kjøpes på nett eller hos sjåføren.</p>
+
+  <img class="gx-media" data-sqe-image="Bilde" alt="Buss ved holdeplassen"
+    src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 300'%3E%3Crect width='800' height='300' fill='%23cfdcd7'/%3E%3C/svg%3E">
+
   <div class="gx-actions">
-    <a class="gx-btn" href="/bilietai" data-sqe-link="Pagrindinis mygtukas">Pirkti bilietą</a>
-    <a class="gx-btn gx-btn--alt" href="/tvarkarastis" data-sqe-link="Antras mygtukas">Žiūrėti tvarkaraštį</a>
+    <a class="gx-btn" href="/billetter" data-sqe-link="Hovedknapp">Kjøp billett</a>
+    <a class="gx-btn gx-btn--alt" href="/rutetabell" data-sqe-link="Sekundærknapp">Se rutetabell</a>
   </div>
-  <div class="gx-faq" data-sqe-list="DUK">
+
+  <div class="gx-faq" data-sqe-list="Spørsmål og svar">
     <details data-sqe-item>
-      <summary data-sqe-text="Klausimas">Ar galima vežtis dviratį?</summary>
-      <p data-sqe-text="Atsakymas">Taip, jei apie tai pranešite bent prieš dieną.</p>
+      <summary data-sqe-text="Spørsmål">Kan jeg ta med sykkel?</summary>
+      <p data-sqe-text="Svar">Ja, hvis du gir beskjed minst én dag i forveien.</p>
     </details>
     <details data-sqe-item>
-      <summary data-sqe-text="Klausimas">Kiek bagažo galima turėti?</summary>
-      <p data-sqe-text="Atsakymas">Vieną didelį lagaminą ir vieną rankinį krepšį.</p>
+      <summary data-sqe-text="Spørsmål">Hvor mye bagasje kan jeg ha med?</summary>
+      <p data-sqe-text="Svar">Én stor koffert og én håndbagasje.</p>
     </details>
   </div>
 </section></template>
 
 <script>
-  var code = document.getElementById('code');
-  var preview = document.getElementById('preview');
-  code.value = document.getElementById('src').innerHTML;
+  var code = document.getElementById("code");
+  var preview = document.getElementById("preview");
+  code.value = document.getElementById("src").innerHTML;
   function draw(){ preview.innerHTML = code.value; }
-  code.addEventListener('input', draw);
+  code.addEventListener("input", draw);
   draw();
-  document.getElementById('toggle').addEventListener('click', function(){ code.hidden = !code.hidden; });
+  document.getElementById("toggle").addEventListener("click", function(){ code.hidden = !code.hidden; });
   window.SQE_FORCE = true;
 </script>
 <script src="../sqe.js"></script>
