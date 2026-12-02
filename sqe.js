@@ -1,6 +1,6 @@
 /*!
  * SQE — innholdsredigering for Squarespace-kodeblokker
- * v0.3.1 · MIT
+ * v0.4.0 · MIT
  *
  * Lastes inn via Code Injection. Kjører bare i Squarespace-redigeringsverktøyet
  * (nettstedet åpnet i /config-rammen); på den offentlige siden avslutter det umiddelbart.
@@ -9,7 +9,7 @@
 (function () {
   'use strict';
   if (window.__SQE__) return;
-  var VERSION = '0.3.1';
+  var VERSION = '0.4.0';
   window.__SQE__ = { version: VERSION };
 
   var store = (function () { try { return window.localStorage; } catch (e) { return null; } })();
@@ -21,6 +21,8 @@
   // ---------- Når verktøyet aktiveres ----------
   function isEditorContext() {
     if (window.SQE_FORCE) return true;
+    // Squarespace viser kodeblokker i en sandkasse-ramme (about:srcdoc) i redigeringsmodus – ikke kjør der
+    try { if (location.protocol === 'about:') return false; } catch (e) {}
     try { if (/[?&]sqe(=|&|$)/.test(location.search)) return true; } catch (e) {}
     if (sget('sqe-force') === '1') return true;
     if (window.top === window.self) return false;
@@ -122,6 +124,67 @@
 
   function srcBlocks() { return arr(state.tpl.content.querySelectorAll('[' + A.block + ']')); }
   function renderedRoot(id) { return document.querySelector('[' + A.block + '="' + cssEsc(id) + '"]'); }
+  // I redigeringsmodus vises kodeblokken i en sandkasse-ramme (srcdoc) som ikke kan nås direkte, og
+  // Squarespace tilbakestiller den hvis den endres. Forhåndsvisningen vises derfor i en egen ramme oppå.
+  function sqsSandboxes() {
+    return arr(document.querySelectorAll('iframe[srcdoc]')).filter(function (f) { return !f.classList.contains('sqe-preview'); });
+  }
+  function sandboxFor(id) {
+    var needle = A.block + '="' + id + '"';
+    return sqsSandboxes().filter(function (f) { return (f.getAttribute('srcdoc') || '').indexOf(needle) !== -1; })[0] || null;
+  }
+  function sandboxIds() {
+    var ids = [];
+    sqsSandboxes().forEach(function (f) {
+      var re = /data-sqe-block="([^"]+)"/g, m, t = f.getAttribute('srcdoc') || '';
+      while ((m = re.exec(t))) if (ids.indexOf(m[1]) === -1) ids.push(m[1]);
+    });
+    return ids;
+  }
+  var sbTimer = null;
+  function scheduleSandboxSync() { clearTimeout(sbTimer); sbTimer = setTimeout(syncSandboxes, 300); }
+  function previewFor(f) {
+    var ov = f.nextElementSibling;
+    if (ov && ov.classList.contains('sqe-preview')) return ov;
+    ov = f.ownerDocument.createElement('iframe');
+    ov.className = 'sqe-preview';
+    ov.setAttribute('sandbox', 'allow-scripts');
+    ov.setAttribute('aria-hidden', 'true');
+    ov.tabIndex = -1;
+    var par = f.parentElement;
+    if (getComputedStyle(par).position === 'static') par.style.position = 'relative';
+    f.insertAdjacentElement('afterend', ov);
+    return ov;
+  }
+  function placePreview(f, ov) {
+    ov.style.cssText = 'position:absolute;border:0;margin:0;padding:0;pointer-events:none;background:transparent;z-index:1;' +
+      'left:' + f.offsetLeft + 'px;top:' + f.offsetTop + 'px;width:' + f.offsetWidth + 'px;height:' + f.offsetHeight + 'px';
+    f.style.visibility = 'hidden';
+  }
+  function clearPreviews() {
+    arr(document.querySelectorAll('iframe.sqe-preview')).forEach(function (ov) {
+      var f = ov.previousElementSibling; if (f && f.tagName === 'IFRAME') f.style.visibility = '';
+      ov.remove();
+    });
+  }
+  function syncSandboxes() {
+    if (!state.tpl) return;
+    if (serialize(state.tpl) === state.base) { clearPreviews(); return; }
+    srcBlocks().forEach(function (s) {
+      var id = s.getAttribute(A.block);
+      if (renderedRoot(id)) return;
+      var f = sandboxFor(id); if (!f) return;
+      try {
+        var d = new DOMParser().parseFromString(f.getAttribute('srcdoc'), 'text/html');
+        var el = d.querySelector('[' + A.block + '="' + cssEsc(id) + '"]'); if (!el) return;
+        el.outerHTML = s.outerHTML;
+        var html = '<!doctype html>' + d.documentElement.outerHTML;
+        var ov = previewFor(f);
+        placePreview(f, ov);
+        if (ov.getAttribute('srcdoc') !== html) ov.setAttribute('srcdoc', html);
+      } catch (e) { log('forhåndsvisning', e); }
+    });
+  }
   // Motparten på siden slås opp på nytt hver gang, fordi Squarespace tegner blokken på nytt.
   function renderedField(id, idx, srcCount) {
     var r = renderedRoot(id); if (!r) return null;
@@ -196,11 +259,12 @@
     }
     state.lastKey = key; state.lastTime = now; state.future = [];
     fn();
+    scheduleSandboxSync();
     setDirty(true);
   }
   function restore(html) {
     state.tpl = parseSource(html); state.lastKey = null;
-    syncRendered(); render(); setDirty(html !== state.base);
+    syncRendered(); scheduleSandboxSync(); render(); setDirty(html !== state.base);
   }
   function undo() {
     var prev = state.history.pop(); if (!prev) return;
@@ -439,7 +503,7 @@
     var ctx = makeCtx(srcRoot);
     var rRoot = renderedRoot(ctx.id);
     var sec = h('section', { class: 'block' }, [h('h2', { text: srcRoot.getAttribute(A.title) || ctx.id })]);
-    if (!rRoot || rRoot.querySelectorAll(FIELD_SEL).length !== ctx.fields.length) {
+    if (!sandboxFor(ctx.id) && (!rRoot || rRoot.querySelectorAll(FIELD_SEL).length !== ctx.fields.length)) {
       sec.appendChild(h('p', { class: 'note', text: 'Direkte forhåndsvisning fungerer ikke for denne blokken. Endringene vises når de er overført til kodeblokken.' }));
     }
     var colors = parseColors(srcRoot.getAttribute(A.colors));
@@ -466,16 +530,17 @@
 
   function renderEmpty() {
     ui.body.textContent = '';
-    var onPage = arr(document.querySelectorAll('[' + A.block + ']'));
+    var onPage = arr(document.querySelectorAll('[' + A.block + ']')).map(function (b) { return { id: b.getAttribute(A.block), title: b.getAttribute(A.title), el: b }; });
+    sandboxIds().forEach(function (id) { if (!onPage.some(function (o) { return o.id === id; })) onPage.push({ id: id, title: null, el: sandboxFor(id) }); });
     var box = h('div', { class: 'empty' }, [
-      h('p', { text: 'Åpne redigering av kodeblokken (Edit), så vises feltene her.' })
+      h('p', { text: 'Velg kodeblokken på siden og trykk «Edit custom code» i blokkens verktøylinje, så vises feltene her.' })
     ]);
     if (onPage.length) {
       box.appendChild(h('p', { class: 'note', text: 'Redigerbare blokker på denne siden:' }));
       var ul = h('ul', { class: 'blocks' });
       onPage.forEach(function (b) {
-        ul.appendChild(h('li', null, [h('button', { type: 'button', class: 'link', onclick: function () { highlight(b); } },
-          [b.getAttribute(A.title) || b.getAttribute(A.block)])]));
+        ul.appendChild(h('li', null, [h('button', { type: 'button', class: 'link', onclick: function () { highlight(b.el); } },
+          [b.title || b.id])]));
       });
       box.appendChild(ul);
     } else {
@@ -516,7 +581,7 @@
       setStatus('Koderedigereren er lukket, og endringene er ikke overført. Åpne blokken på nytt eller kopier HTML.', 'err');
       setDirty(true);
     } else {
-      state.tpl = null; state.mode = null;
+      state.tpl = null; state.mode = null; clearPreviews();
     }
   }
   function tick() {
@@ -537,6 +602,7 @@
       state.editor.set(html);
       if (state.editor.get() !== html) throw new Error('redigereren godtok ikke verdien');
       state.base = html; setDirty(false);
+      setTimeout(clearPreviews, 1200);
       setStatus('Overført. Lagre nå blokken og siden i Squarespace.', 'ok');
       setTimeout(render, 400);
     } catch (e) {
@@ -641,26 +707,40 @@
     }
   }
 
-  // ---------- Knapp i Squarespace-verktøylinjen ----------
-  // «Edit custom code» settes inn ved siden av den svarte Edit-knappen (eller Save/Exit i redigeringsmodus).
-  // Fungerer når redigeringsverktøyet og nettstedet har samme domene; ellers brukes fanen på venstre kant.
+  // ---------- Knapp i blokkens verktøylinje ----------
+  // «Edit custom code» settes inn ved siden av Squarespace-knappen «Edit Code» i verktøylinjen som vises
+  // når en kodeblokk er valgt. Fungerer når redigeringsverktøyet og nettstedet har samme domene;
+  // ellers brukes fanen på venstre kant.
   var topHost = null, topBtn = null;
   var TOP_CSS = [
-    ':host{all:initial;visibility:inherit;display:inline-flex;align-items:center;margin-left:8px;flex:none}',
-    'button{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;height:36px;padding:0 13px;border:1px solid #0e0e0e;border-radius:3px;background:#0e0e0e;color:#fff;font:500 12px/12px Clarkson,"Proxima Nova","Open Sans","Helvetica Neue",Helvetica,Arial,sans-serif;letter-spacing:.5px;white-space:nowrap;cursor:pointer}',
+    ':host{all:initial;visibility:inherit;display:inline-flex;align-items:center;margin:0 6px;flex:none}',
+    'button{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;height:30px;padding:0 12px;border:1px solid #0e0e0e;border-radius:3px;background:#0e0e0e;color:#fff;font:500 12px/12px Clarkson,"Proxima Nova","Open Sans","Helvetica Neue",Helvetica,Arial,sans-serif;letter-spacing:.5px;white-space:nowrap;cursor:pointer}',
     'button:hover{background:#2b2b2b;border-color:#2b2b2b}',
     'button[aria-expanded=true]{background:#fff;color:#0e0e0e;border-color:#0e0e0e}',
     'button:focus-visible{outline:2px solid #2f6fb0;outline-offset:2px}'
   ].join('');
   function topDoc() { try { return window.top !== window.self && window.top.document; } catch (e) { return null; } }
   function syncTopButton() { if (topBtn) topBtn.setAttribute('aria-expanded', String(!!state.open)); }
+  function findEditCodeButton(d) {
+    return arr(d.querySelectorAll('button[aria-label]')).filter(function (b) {
+      return /^(edit code|rediger kode|redaguoti kodą)$/i.test(b.getAttribute('aria-label').trim()) && b.getClientRects().length;
+    })[0] || null;
+  }
+  function onTopButton() {
+    var d = topDoc(), anchor = d && findEditCodeButton(d);
+    // Åpne Squarespace-koderedigereren for den valgte blokken hvis den ikke allerede er åpen
+    if (anchor && !findCodeEditors().length) anchor.click();
+    if (!state.open) togglePanel();
+    else if (state.editor) togglePanel();
+  }
   function placeTopButton() {
     var d = topDoc();
     if (!d) return false;
-    if (!host || !host.isConnected) { if (topHost) topHost.remove(); return false; }
-    var anchor = d.querySelector('[data-test="frameToolbarEdit"]') || d.querySelector('[data-test="frameToolbarCancel"]');
-    if (!anchor || !anchor.getClientRects().length) { if (topHost) topHost.remove(); return false; }
-    // Fjern en knapp fra en eldre innlasting av siderammen
+    var anchor = findEditCodeButton(d);
+    if (!anchor) { if (topHost) topHost.remove(); return true; }
+    // Den direkte forelderen i verktøylinjen (knappen ligger i en egen innpakning)
+    var wrap = anchor;
+    while (wrap.parentElement && wrap.parentElement.children.length < 4 && wrap.parentElement !== d.body) wrap = wrap.parentElement;
     var old = d.getElementById('sqe-top-host');
     if (old && old !== topHost) old.remove();
     if (!topHost) {
@@ -672,25 +752,43 @@
       topBtn.type = 'button';
       topBtn.textContent = 'Edit custom code';
       topBtn.setAttribute('aria-expanded', 'false');
-      topBtn.addEventListener('click', function () { togglePanel(); });
+      topBtn.addEventListener('click', onTopButton);
       sr.appendChild(topBtn);
+      shield(topHost);
     }
-    if (topHost.previousSibling !== anchor || !topHost.isConnected) anchor.insertAdjacentElement('afterend', topHost);
+    if (topHost.previousSibling !== wrap || !topHost.isConnected) wrap.insertAdjacentElement('afterend', topHost);
     syncTopButton();
     return true;
   }
   function watchToolbar() {
-    function run() {
-      var docked = placeTopButton();
-      ui.toggle.classList.toggle('docked', docked);
-    }
+    function run() { ui.toggle.classList.toggle('docked', placeTopButton()); }
     run();
-    var iv = setInterval(function () {
-      if (!host || !host.isConnected) { clearInterval(iv); if (topHost) topHost.remove(); return; }
-      run();
-    }, 800);
-    window.addEventListener('pagehide', function () { if (topHost) topHost.remove(); });
+    var iv = setInterval(run, 600);
+    window.addEventListener('pagehide', function () { clearInterval(iv); if (topHost) topHost.remove(); });
   }
+
+  // ---------- Skjerming mot Squarespace ----------
+  // Squarespace lukker koderedigereren ved klikk utenfor den. Hendelser fra panelet og knappen stoppes
+  // derfor i vinduets fangstfase, før Squarespace ser dem. Standardhandlinger (fokus, skriving) skjer likevel.
+  var shielded = [];
+  var SHIELD_EVENTS = ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'focusin', 'focusout',
+    'keydown', 'keyup', 'keypress', 'copy', 'cut', 'paste'];
+  function shield(el) { shielded.push(el); }
+  function installShield(win) {
+    function stopper(e) {
+      var path = e.composedPath ? e.composedPath() : [];
+      for (var i = 0; i < shielded.length; i++) {
+        if (path.indexOf(shielded[i]) !== -1) {
+          e.stopPropagation();
+          if (e.type === 'keydown' && e.key === 'Escape' && state.open && shielded[i] === host) togglePanel();
+          return;
+        }
+      }
+    }
+    SHIELD_EVENTS.forEach(function (t) { win.addEventListener(t, stopper, true); });
+    window.addEventListener('pagehide', function () { SHIELD_EVENTS.forEach(function (t) { win.removeEventListener(t, stopper, true); }); });
+  }
+
   function toggleSide() {
     var right = !ui.panel.classList.contains('right');
     ui.panel.classList.toggle('right', right); ui.toggle.classList.toggle('right', right);
@@ -698,9 +796,16 @@
   }
 
   function mount() {
-    host = document.createElement('div');
+    // Panelet legges i redigeringsverktøyets vindu når det er mulig, så klikk i det ikke lukker koderedigereren
+    var td0 = topDoc();
+    var mdoc = td0 && td0.body ? td0 : document;
+    var stale = mdoc.getElementById('sqe-host'); if (stale) stale.remove();
+    host = mdoc.createElement('div');
     host.id = 'sqe-host';
-    document.body.appendChild(host);
+    mdoc.body.appendChild(host);
+    shield(host);
+    installShield(mdoc.defaultView);
+    if (mdoc !== document) window.addEventListener('pagehide', function () { host.remove(); });
     root = host.attachShadow({ mode: 'open' });
     root.appendChild(h('style', { text: CSS_TEXT }));
     root.appendChild(h('datalist', { id: 'sqe-pages' }));
@@ -726,11 +831,11 @@
     root.appendChild(ui.panel);
     root.appendChild(ui.toggle);
     if (sget('sqe-side') === 'right') { ui.panel.classList.add('right'); ui.toggle.classList.add('right'); }
-    ui.panel.addEventListener('keydown', function (e) { if (e.key === 'Escape') togglePanel(); });
     // Snarvei: Alt + Shift + I åpner og lukker panelet (i sideramme og i redigeringsverktøyet)
     var td = topDoc();
     function onKey(e) {
       if (!host.isConnected) { if (td) td.removeEventListener('keydown', onKey, true); return; }
+      if (e.composedPath && e.composedPath().indexOf(host) !== -1) return;
       if (e.altKey && e.shiftKey && (e.code === 'KeyI' || /^i$/i.test(e.key))) { e.preventDefault(); togglePanel(); }
     }
     document.addEventListener('keydown', onKey, true);
